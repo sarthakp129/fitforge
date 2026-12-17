@@ -95,6 +95,8 @@ app.get('/api/health', (req, res) => {
     db: dbInfo.path,
     ai: {
       provider: config.groq.provider,
+      fallback_provider: config.groq.fallbackProvider,
+      tts_provider: config.groq.ttsProvider,
       configured: Boolean(config.groq.apiKey),
       enabled: config.groq.enabled,
       planning_model: config.groq.planningModel,

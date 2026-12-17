@@ -4,7 +4,7 @@ import { auth, aiCooldown } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errors.js';
 import config from '../config.js';
 import { aiStatus, listModels, GroqError } from '../services/groqClient.js';
-import { complete, transcribe, synthesize } from '../services/groqClient.js';
+import { complete, transcribe, synthesize, hasCachedSpeech } from '../services/groqClient.js';
 import { generateTrainingPlan, generateNutritionPlan, coachChat, coachSuggestions, interpretVoiceCommand, weeklyInsight, persistPlan, exerciseCoachingGuide } from '../services/aiService.js';
 import { cacheStats, cachePurge } from '../services/aiCache.js';
 import tokenBudget from '../services/tokenBudget.js';
@@ -275,16 +275,19 @@ router.post(
 router.post('/speak', auth, aiCooldown(1), async (req, res) => {
   const text = String(req.body?.text || '').slice(0, 500);
   if (!text.trim()) throw new ApiError(400, 'text is required (max 500 chars).');
-  const used = get(
-    `SELECT COUNT(*) AS n FROM ai_usage WHERE endpoint = 'ai.speak' AND day = ? AND status = 'ok'`, today()
-  );
-  if (used.n >= config.aiDailySpeechLimit) {
-    return res.status(429).json({ error: 'rate_limited', message: `Daily voice-reply allowance reached (${config.aiDailySpeechLimit}). Text replies still work.`, retryIn: 3600 });
+  if (!hasCachedSpeech(text)) {
+    const used = get(
+      `SELECT COUNT(*) AS n FROM ai_usage WHERE endpoint = 'ai.speak' AND day = ? AND status = 'ok'`, today()
+    );
+    if (used.n >= config.aiDailySpeechLimit) {
+      return res.status(429).json({ error: 'rate_limited', message: `Daily voice-reply allowance reached (${config.aiDailySpeechLimit}). Text replies still work.`, retryIn: 3600 });
+    }
   }
   try {
     const out = await synthesize(text, { userId: req.user.id });
     res.set('content-type', out.contentType);
     res.set('cache-control', 'no-store');
+    res.set('x-voice-cache', out.cached ? 'hit' : 'miss');
     res.send(out.bytes);
   } catch (err) {
     if (err instanceof GroqError) {

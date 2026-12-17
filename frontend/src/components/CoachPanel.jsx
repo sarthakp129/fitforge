@@ -13,7 +13,7 @@ import { Button, Chip, Icon, Input, Empty, Spinner } from './ui.jsx';
  * Kept deliberately small: message list, composer, suggestion chips.
  */
 export default function CoachPanel({ voiceReplies = false, onVoiceFail } = {}) {
-  const { handleError, refreshAiStatus, toast } = useStore();
+  const { handleError, refreshAiStatus, toast, aiStatus } = useStore();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,16 +70,20 @@ export default function CoachPanel({ voiceReplies = false, onVoiceFail } = {}) {
       ]);
       refreshAiStatus();
       if (voiceReplies && (res.source === 'ai' || res.source === 'cache')) {
-        // speak the reply; use instant 0-token browser TTS whenever server TTS is absent/disabled
-        api.ai.speak(res.message).then(async (blob) => {
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audioRef.current = audio;
-          audio.onended = () => { URL.revokeObjectURL(url); audioRef.current = null; };
-          await audio.play().catch(() => {});
-        }).catch((err) => {
-          if (!speakText(res.message)) onVoiceFail?.(err);
-        });
+        if (aiStatus?.ttsProvider === 'browser') {
+          speakText(res.message);
+        } else {
+          // Real neural AI voice (Groq Orpheus + L1 audio cache); browser TTS only as fallback.
+          api.ai.speak(res.message).then(async (blob) => {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            audio.onended = () => { URL.revokeObjectURL(url); audioRef.current = null; };
+            await audio.play().catch(() => { URL.revokeObjectURL(url); speakText(res.message); });
+          }).catch((err) => {
+            if (!speakText(res.message)) onVoiceFail?.(err);
+          });
+        }
       }
     } catch (err) {
       setMessages((m) => m.filter((x) => !x.optimistic));

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useStore from '../store/useStore.js';
 import api from '../lib/api.js';
@@ -6,7 +6,7 @@ import { todayISO } from '../lib/format.js';
 import { checkMic, micErrorMessage } from '../lib/mic.js';
 import {
   supportsSpeech, startDictation, speechErrorMessage,
-  sttServiceBroken, preferWhisper, rememberWhisper, speakText,
+  sttServiceBroken, preferWhisper, rememberWhisper, speakText, stopSpeaking,
 } from '../lib/speech.js';
 import { Icon, Spinner } from './ui.jsx';
 
@@ -18,14 +18,37 @@ const shouldSpeak = () => {
 export default function VoiceCommand() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { toast, handleError, setCoachOpen, setCmdOpen, refreshAiStatus } = useStore();
+  const { toast, handleError, setCoachOpen, setCmdOpen, refreshAiStatus, aiStatus } = useStore();
   const [state, setState] = useState('idle'); // idle | listening | working
   const stopRef = useRef(null);
   const recorderRef = useRef(null);
+  const audioRef = useRef(null);
   const canMic = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
   const speechOK = supportsSpeech();
 
+  useEffect(() => () => {
+    try { audioRef.current?.pause(); } catch { /* gone */ }
+    stopSpeaking();
+  }, []);
+
   if (!canMic && !speechOK) return null;
+
+  const speakAiReply = (reply) => {
+    if (!reply || !shouldSpeak()) return;
+    try { audioRef.current?.pause(); } catch { /* ignore */ }
+    stopSpeaking();
+    if (aiStatus?.ttsProvider === 'browser') {
+      speakText(reply);
+      return;
+    }
+    api.ai.speak(reply).then(async (blob) => {
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => { URL.revokeObjectURL(url); audioRef.current = null; };
+      await audio.play().catch(() => { URL.revokeObjectURL(url); speakText(reply); });
+    }).catch(() => speakText(reply));
+  };
 
   const runAction = async (text) => {
     const clean = String(text || '').trim();
@@ -58,7 +81,7 @@ export default function VoiceCommand() {
       refreshAiStatus();
       const label = reply || `Heard: "${clean}"`;
       toast(label, act.type === 'ask_coach' ? 'info' : 'ok', act.type === 'ask_coach' ? 7500 : 3800);
-      if (reply && shouldSpeak()) speakText(reply);
+      speakAiReply(reply);
     } catch (err) {
       handleError(err, 'Voice command failed.');
     } finally {

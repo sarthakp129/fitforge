@@ -13,31 +13,31 @@ const str = (key, fallback) => {
 };
 
 /**
- * Provider auto-selection:
- *   GEMINI_API_KEY -> Google AI Studio OpenAI-compatible endpoint (default when set)
- *   GROQ_API_KEY   -> Groq OpenAI-compatible endpoint (fallback or AI_PROVIDER=groq)
- *
- * Overrides: AI_PROVIDER=gemini|groq, GEMINI_MODEL, GEMINI_MODEL_FAST,
- * GEMINI_MODEL_CHAIN, GROQ_MODEL, GROQ_MODEL_FAST, GROQ_MODEL_CHAIN.
+ * Hybrid multi-provider auto-selection:
+ *   When both GROQ_API_KEY and GEMINI_API_KEY are set (default: Groq primary,
+ *   Gemini fallback): Groq serves real-time chat/JSON (~210-480ms), Whisper STT
+ *   (~600ms), and Orpheus neural TTS (~1.2s); Gemini backs up any 429/5xx spike.
+ *   Set AI_PROVIDER=gemini to flip primary to Gemini (voice still uses Groq when present).
  */
 const GEMINI_FAST_DEFAULT = 'gemini-3.5-flash-lite';
 const GEMINI_CHAIN_DEFAULT = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
 const GROQ_PLANNING_DEFAULT = 'openai/gpt-oss-120b';
-const GROQ_FAST_DEFAULT = 'openai/gpt-oss-20b';
+const GROQ_FAST_DEFAULT = 'qwen/qwen3.8-27b';
 
 const geminiKey = str('GEMINI_API_KEY', '');
 const groqKey = str('GROQ_API_KEY', '');
 const requestedProvider = str('AI_PROVIDER', '').toLowerCase();
-const aiProvider = requestedProvider === 'groq' && groqKey
-  ? 'groq'
-  : requestedProvider === 'gemini' && geminiKey
-    ? 'gemini'
-    : geminiKey
-      ? 'gemini'
-      : groqKey
-        ? 'groq'
+const aiProvider = requestedProvider === 'gemini' && geminiKey
+  ? 'gemini'
+  : requestedProvider === 'groq' && groqKey
+    ? 'groq'
+    : groqKey
+      ? 'groq'
+      : geminiKey
+        ? 'gemini'
         : 'none';
 const useGemini = aiProvider === 'gemini';
+const fallbackProvider = groqKey && geminiKey ? (useGemini ? 'groq' : 'gemini') : null;
 
 const chain = str(useGemini ? 'GEMINI_MODEL_CHAIN' : 'GROQ_MODEL_CHAIN', '')
   .split(',')
@@ -67,7 +67,10 @@ export const config = {
   // --- ai provider (stored under config.groq to keep callers minimal) ---
   groq: {
     provider: aiProvider,
+    fallbackProvider,
+    groqApiKey: groqKey,
     geminiApiKey: geminiKey,
+    ttsProvider: groqKey ? 'groq' : 'browser',
     apiKey: useGemini ? geminiKey : groqKey,
     baseUrl: useGemini
       ? str('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta/openai')
@@ -84,7 +87,7 @@ export const config = {
         ? chain
         : useGemini
           ? GEMINI_CHAIN_DEFAULT
-          : [GROQ_PLANNING_DEFAULT, GROQ_FAST_DEFAULT, 'qwen/qwen3.8-27b']
+          : [GROQ_FAST_DEFAULT, 'openai/gpt-oss-20b', GROQ_PLANNING_DEFAULT]
     )],
     // Free-tier safe defaults so 1-2 concurrent users never stampede quota.
     tokensPerMinute: useGemini ? num(process.env.GEMINI_TPM, 120000) : num(process.env.GROQ_TPM, 6000),
@@ -93,7 +96,7 @@ export const config = {
     maxTokensPlan: num(process.env.AI_MAX_TOKENS_PLAN || process.env.GROQ_MAX_TOKENS_PLAN, useGemini ? 1400 : 900),
     maxTokensChat: num(process.env.AI_MAX_TOKENS_CHAT || process.env.GROQ_MAX_TOKENS_CHAT, 320),
     timeoutMs: num(process.env.GROQ_TIMEOUT_MS, 25000),
-    maxRetries: num(process.env.GROQ_MAX_RETRIES, useGemini ? 2 : 4),
+    maxRetries: num(process.env.GROQ_MAX_RETRIES, fallbackProvider || useGemini ? 2 : 4),
     // gpt-oss are reasoning models; Gemini rejects reasoning_effort="none".
     reasoningEffort: useGemini ? '' : str('GROQ_REASONING_EFFORT', 'low'),
     temperature: num(process.env.GROQ_TEMPERATURE, 0.5),
