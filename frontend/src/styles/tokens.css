@@ -66,11 +66,12 @@
   --macro-fat: var(--amber);
 
   /* ---- the material: shadow pairs (light top-left, dark bottom-right) ---- */
-  --sh-raise: 9px 9px 18px rgba(163, 177, 198, 0.55), -9px -9px 18px rgba(255, 255, 255, 0.9);
-  --sh-raise-sm: 4px 4px 9px rgba(163, 177, 198, 0.5), -4px -4px 9px rgba(255, 255, 255, 0.85);
-  --sh-raise-lg: 16px 16px 34px rgba(163, 177, 198, 0.6), -16px -16px 34px rgba(255, 255, 255, 0.95);
+  --surface-raised: linear-gradient(145deg, rgba(255, 255, 255, 0.48), rgba(223, 228, 238, 0.14));
+  --sh-raise: 9px 9px 20px rgba(155, 170, 194, 0.52), -9px -9px 20px rgba(255, 255, 255, 0.92), inset 1px 1px 0 rgba(255, 255, 255, 0.72);
+  --sh-raise-sm: 4px 4px 10px rgba(155, 170, 194, 0.48), -4px -4px 10px rgba(255, 255, 255, 0.88), inset 1px 1px 0 rgba(255, 255, 255, 0.65);
+  --sh-raise-lg: 16px 16px 36px rgba(155, 170, 194, 0.58), -16px -16px 36px rgba(255, 255, 255, 0.96), inset 1px 1px 0 rgba(255, 255, 255, 0.75);
   --sh-inset: inset 5px 5px 10px rgba(163, 177, 198, 0.5), inset -5px -5px 10px rgba(255, 255, 255, 0.85);
-  --sh-inset-sm: inset 3px 3px 6px rgba(163, 177, 198, 0.45), inset -3px -3px 6px rgba(255, 255, 255, 0.8);
+  --sh-inset-sm: inset 3px 3px 6px rgba(163, 177, 198, 0.45), inset -3px -3px 6px rgba(255, 255, 255, 0.82);
   --sh-press: inset 4px 4px 9px rgba(163, 177, 198, 0.55), inset -4px -4px 9px rgba(255, 255, 255, 0.8);
   --groove-line: linear-gradient(180deg, rgba(163, 177, 198, 0.55), rgba(255, 255, 255, 0.9));
   --ridge-line: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(163, 177, 198, 0.45));
@@ -79,9 +80,9 @@
   --shadow-lg: var(--sh-raise-lg);
 
   /* semantic fills */
-  --btn-primary-bg: linear-gradient(145deg, #ff6a3d, #d43c14);
+  --btn-primary-bg: linear-gradient(145deg, #ff7045, #d43c14);
   --btn-primary-fg: #ffffff;
-  --btn-primary-glow: 5px 5px 12px rgba(163, 177, 198, 0.6), -5px -5px 12px rgba(255, 255, 255, 0.85), 0 2px 10px rgba(232, 72, 31, 0.35);
+  --btn-primary-glow: 5px 5px 13px rgba(155, 170, 194, 0.56), -4px -4px 10px rgba(255, 255, 255, 0.86), 0 3px 12px rgba(232, 72, 31, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.32);
   --bubble-user-bg: linear-gradient(145deg, #ff6a3d, #d43c14);
   --bubble-user-fg: #ffffff;
   --chip-active-bg: var(--surface-2);
@@ -117,8 +118,8 @@
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
 
   /* layout + type */
-  --nav-h: 68px;
-  --content-w: 1520px;
+  --nav-h: 64px;
+  --content-w: 1200px;
   --font: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-display: "Outfit", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;

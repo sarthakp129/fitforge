@@ -22,9 +22,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 // Only enable proxy-derived client addressing when a deployment explicitly
-// declares its trusted hop count. Direct/local deployments must not trust
-// client-supplied forwarding headers.
-app.set('trust proxy', Number.isInteger(Number(process.env.TRUST_PROXY_HOPS)) ? Number(process.env.TRUST_PROXY_HOPS) : false);
+// declares its trusted hop count (or when running behind Catalyst AppSail's proxy).
+const trustProxyHops = process.env.TRUST_PROXY_HOPS !== undefined && process.env.TRUST_PROXY_HOPS !== ''
+  ? (Number.isInteger(Number(process.env.TRUST_PROXY_HOPS)) ? Number(process.env.TRUST_PROXY_HOPS) : false)
+  : (process.env.X_ZOHO_CATALYST_LISTEN_PORT ? 1 : false);
+app.set('trust proxy', trustProxyHops);
 app.disable('x-powered-by');
 
 const allowedOrigins = config.corsOrigins || [];
@@ -39,7 +41,9 @@ app.use(cors({
       if (
         u.hostname === 'localhost' ||
         u.hostname === '127.0.0.1' ||
-        u.hostname.endsWith('.vercel.app')
+        u.hostname.endsWith('.vercel.app') ||
+        u.hostname.endsWith('.catalystappsail.com') ||
+        u.hostname.endsWith('.catalystappsail.in')
       ) {
         return callback(null, true);
       }
@@ -56,9 +60,10 @@ app.use((req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
-    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.groq.com https://accounts.google.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.groq.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
   });
   next();
 });
@@ -89,6 +94,7 @@ app.get('/api/health', (req, res) => {
     time: new Date().toISOString(),
     db: dbInfo.path,
     ai: {
+      provider: config.groq.provider,
       configured: Boolean(config.groq.apiKey),
       enabled: config.groq.enabled,
       planning_model: config.groq.planningModel,

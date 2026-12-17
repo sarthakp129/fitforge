@@ -112,6 +112,14 @@ export default function Nutrition() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
+    const onChanged = (e) => {
+      if (!e.detail?.kind || e.detail.kind === 'nutrition') load();
+    };
+    window.addEventListener('fitforge:data-changed', onChanged);
+    return () => window.removeEventListener('fitforge:data-changed', onChanged);
+  }, [load]);
+
+  useEffect(() => {
     if (!addOpen) return undefined;
     const t2 = setTimeout(() => {
       api.nutrition.foods({ q: q || undefined }).then((r) => setFoods(r.foods || [])).catch(() => setFoods([]));
@@ -334,17 +342,29 @@ export default function Nutrition() {
     } catch (err) { handleError(err, 'Nothing to copy from the previous day.'); }
   };
 
-  /** Transcript -> deterministic parse -> confirm list. Shared by mic paths. */
+  /** Transcript -> deterministic parse -> AI fallback -> confirm list. Shared by mic paths. */
   const processTranscript = async (text) => {
     setVoiceText(text);
     if (!text) { toast('Heard nothing usable — try again closer to the mic.', 'warn'); return; }
     const foodsRes = await api.nutrition.foods({}).catch(() => ({ foods: [] }));
     const parsed = parseVoiceLog(text, foodsRes.foods || []);
-    if (!parsed.items.length) {
-      toast(`Heard: “${text}”. Try naming foods, e.g. “150 grams of chicken and 200 grams of rice”.`, 'warn', 6000);
+    if (parsed.items.length) {
+      setVoiceItems(parsed.items);
       return;
     }
-    setVoiceItems(parsed.items);
+    // Fallback to AI meal parsing so Indian/custom dishes work without hardcoded aliases.
+    try {
+      const out = await api.ai.command(`Log meal: ${text}`, { current_view: '/nutrition', date });
+      if (out?.action?.type === 'log_meal' && out.action.items?.length) {
+        setVoiceItems(out.action.items);
+        return;
+      }
+      if (out?.reply) {
+        toast(out.reply, 'info', 6000);
+        return;
+      }
+    } catch { /* show hint below */ }
+    toast(`Heard: “${text}”. Try naming foods, e.g. “2 masala dosa and curd for lunch”.`, 'warn', 6000);
   };
 
   /** Whisper recorder path: works in any browser, needs a microphone. */
@@ -424,13 +444,13 @@ export default function Nutrition() {
   }
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         <Reveal>
           <div className="row-between" style={{ flexWrap: 'wrap', gap: 14 }}>
             <div>
               <div className="eyebrow">Nutrition</div>
-              <h1 style={{ fontSize: 'clamp(1.8rem,3.6vw,2.4rem)', marginTop: 6 }}>{nf(t.calories)} kcal · {t.protein_g} g protein</h1>
+              <h1 className="page-title">{nf(t.calories)} kcal · {t.protein_g} g protein</h1>
               <p className="small muted" style={{ marginTop: 6 }}>Targets from your BMR, activity and goal.</p>
             </div>
             <Segmented value={tab} onChange={setTab} options={[
@@ -454,7 +474,7 @@ export default function Nutrition() {
                     thickness={13}
                     color="var(--macro-calories)"
                     center={<>
-                      <div className="ring-value" style={{ fontSize: '1.75rem', fontWeight: 800 }}>{nf(totals.calories)}</div>
+                      <div className="ring-value kcal-ring-value">{nf(totals.calories)}</div>
                       <div className="ring-label" style={{ fontWeight: 600, color: totals.calories > t.calories ? 'var(--ember)' : 'inherit' }}>
                         {totals.calories <= t.calories
                           ? `${nf(t.calories - totals.calories)} kcal left`
@@ -463,8 +483,8 @@ export default function Nutrition() {
                       <div className="tiny muted" style={{ fontSize: '0.72rem', marginTop: 2 }}>Target: {nf(t.calories)} kcal</div>
                     </>}
                   />
-                  <div className="stack gap-14 flex-1" style={{ minWidth: 260 }}>
-                    <div className="grid grid-3 gap-12">
+                  <div className="stack gap-14 flex-1" style={{ minWidth: 'min(100%, 260px)' }}>
+                    <div className="stack gap-12">
                       {[
                         ['Protein', totals.protein_g, t.protein_g, 'teal', 'g'],
                         ['Carbs', totals.carbs_g, t.carbs_g, 'violet', 'g'],
@@ -484,7 +504,7 @@ export default function Nutrition() {
                       <Chip tone="ghost" className="mono strong">{daily?.entries?.length || 0} item{daily?.entries?.length === 1 ? '' : 's'}</Chip>
                     </div>
                   </div>
-                  <div className="stack gap-8" style={{ minWidth: 190 }}>
+                  <div className="stack gap-8" style={{ minWidth: 'min(100%, 190px)', flex: '1 1 190px' }}>
                     <div className="row gap-6">
                       <Button variant="ghost" size="sm" aria-label="Previous day" onClick={() => setDate(shiftDays(-1, new Date(`${date}T12:00:00`)))}><Icon name="arrowRight" size={14} style={{ transform: 'rotate(180deg)' }} /></Button>
                       <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value || todayISO())} className="input-sm flex-1" aria-label="Date" />
@@ -525,7 +545,7 @@ export default function Nutrition() {
                     onChange={(e) => setQuickLogText(e.target.value)}
                     placeholder="e.g. 2 rotis, 1 bowl dal, 150g chicken breast, 2 eggs for lunch…"
                     className="flex-1"
-                    style={{ minWidth: 240 }}
+                    style={{ minWidth: 'min(100%, 280px)' }}
                     aria-label="Natural language meal input"
                   />
                   <Button type="submit" variant="ember" size="sm" disabled={!quickLogText.trim()}>
@@ -672,7 +692,7 @@ export default function Nutrition() {
                     ].map(([l, v, u, tone]) => (
                       <Card key={l} className="stack gap-4" hover>
                         <span className="eyebrow">{l}</span>
-                        <span className="mono" style={{ fontSize: '1.5rem', fontWeight: 720, color: `var(--${tone})` }}>{v}</span>
+                        <span className="mono macro-stat-value" style={{ color: `var(--${tone})` }}>{v}</span>
                         <span className="tiny muted">{u}</span>
                       </Card>
                     ))}

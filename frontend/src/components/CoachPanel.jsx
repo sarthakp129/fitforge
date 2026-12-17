@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import useStore from '../store/useStore.js';
 import api from '../lib/api.js';
 import { checkMic, micErrorMessage } from '../lib/mic.js';
-import { supportsSpeech, startDictation, speechErrorMessage, sttServiceBroken, preferWhisper, rememberWhisper } from '../lib/speech.js';
+import { supportsSpeech, startDictation, speechErrorMessage, sttServiceBroken, preferWhisper, rememberWhisper, speakText, stopSpeaking } from '../lib/speech.js';
 import { fmtDateTime } from '../lib/format.js';
 import { Button, Chip, Icon, Input, Empty, Spinner } from './ui.jsx';
 
@@ -25,7 +25,7 @@ export default function CoachPanel({ voiceReplies = false, onVoiceFail } = {}) {
   const audioRef = useRef(null);
 
   // closing the popup (unmount) must silence any spoken reply in flight
-  useEffect(() => () => { try { audioRef.current?.pause(); } catch { /* gone */ } }, []);
+  useEffect(() => () => { try { audioRef.current?.pause(); } catch { /* gone */ } stopSpeaking(); }, []);
   const baseRef = useRef('');
   const scrollRef = useRef(null);
   const canMic = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
@@ -69,15 +69,17 @@ export default function CoachPanel({ voiceReplies = false, onVoiceFail } = {}) {
         { role: 'assistant', content: res.message, source: res.source, model: res.model, tokens: res.tokens },
       ]);
       refreshAiStatus();
-      if (voiceReplies && res.source === 'ai') {
-        // speak the reply; degrade silently to text if TTS is capped/absent
+      if (voiceReplies && (res.source === 'ai' || res.source === 'cache')) {
+        // speak the reply; use instant 0-token browser TTS whenever server TTS is absent/disabled
         api.ai.speak(res.message).then(async (blob) => {
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           audioRef.current = audio;
           audio.onended = () => { URL.revokeObjectURL(url); audioRef.current = null; };
           await audio.play().catch(() => {});
-        }).catch((err) => onVoiceFail?.(err));
+        }).catch((err) => {
+          if (!speakText(res.message)) onVoiceFail?.(err);
+        });
       }
     } catch (err) {
       setMessages((m) => m.filter((x) => !x.optimistic));
@@ -181,8 +183,8 @@ export default function CoachPanel({ voiceReplies = false, onVoiceFail } = {}) {
         <div className="row gap-6 flex-wrap" style={{ padding: '2px 0' }}>
           {suggestions.slice(0, 2).map((s) => (
             <Chip key={s} tone="ghost" size="sm" onClick={() => send(s)} title={s}
-              style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.78rem', cursor: 'pointer' }}>
-              <Icon name="spark" size={12} style={{ color: 'var(--ember)', marginRight: 4 }} />
+              style={{ maxWidth: '100%', display: 'inline-block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.76rem', cursor: 'pointer' }}>
+              <Icon name="spark" size={12} style={{ color: 'var(--ember)', marginRight: 4, verticalAlign: '-1px' }} />
               {s}
             </Chip>
           ))}

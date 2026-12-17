@@ -4,7 +4,8 @@
  * result changes (profile, log context, weeks, mode).
  */
 import assert from 'node:assert/strict';
-import { planCacheKey, contextSignature } from '../src/services/aiService.js';
+import { planCacheKey, contextSignature, parseFastVoiceCommand } from '../src/services/aiService.js';
+import { cacheKey, cacheGet, cacheSet, cachePurge, withInflight } from '../src/services/aiCache.js';
 
 let passed = 0;
 const failures = [];
@@ -55,6 +56,48 @@ test('profile changes invalidate (weight and goal both matter)', () => {
   assert.notEqual(base, planCacheKey(1, 'nutrition', { ...profile, weight_kg: 81 }, ''));
   assert.notEqual(base, planCacheKey(1, 'nutrition', { ...profile, goal: 'fat_loss' }, ''));
 });
+
+test('nested objects affect cacheKey regardless of insertion order', () => {
+  assert.equal(
+    cacheKey('t', { outer: { b: 2, a: 1 }, u: 1 }),
+    cacheKey('t', { u: 1, outer: { a: 1, b: 2 } })
+  );
+  assert.notEqual(
+    cacheKey('t', { outer: { a: 1, b: 2 } }),
+    cacheKey('t', { outer: { a: 1, b: 3 } })
+  );
+});
+
+test('L1 memory cache serves hits and respects purge', () => {
+  const k = cacheKey('unit_l1', { n: 42 });
+  cachePurge('unit_l1');
+  assert.equal(cacheGet(k), null);
+  cacheSet(k, 'unit_l1', { ok: true }, { model: 'test', tokens: 12 });
+  const hit = cacheGet(k);
+  assert.equal(hit?.tier, 'memory');
+  assert.equal(hit?.payload?.ok, true);
+  cachePurge('unit_l1');
+  assert.equal(cacheGet(k), null);
+});
+
+test('fast voice command router handles zero-token nav and weight logs', () => {
+  assert.equal(parseFastVoiceCommand('open nutrition')?.path, '/nutrition');
+  assert.equal(parseFastVoiceCommand('Start my workout')?.type, 'start_workout');
+  assert.equal(parseFastVoiceCommand('log weight 74.5 kg')?.weight_kg, 74.5);
+  assert.equal(parseFastVoiceCommand('I ate 2 masala dosas for lunch'), null);
+});
+
+// Async coalescing check
+let runs = 0;
+const [r1, r2] = await Promise.all([
+  withInflight('coal:test', async () => { runs += 1; await new Promise((r) => setTimeout(r, 20)); return 'shared'; }),
+  withInflight('coal:test', async () => { runs += 1; await new Promise((r) => setTimeout(r, 20)); return 'shared'; }),
+]);
+assert.equal(runs, 1);
+assert.equal(r1, 'shared');
+assert.equal(r2, 'shared');
+console.log('  ✓ concurrent identical requests coalesce into 1 upstream call');
+passed++;
 
 console.log(`\n${passed} passed, ${failures.length} failed\n`);
 process.exit(failures.length ? 1 : 0);

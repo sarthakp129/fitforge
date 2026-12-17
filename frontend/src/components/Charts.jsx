@@ -252,8 +252,8 @@ export function Sparkline({ values = [], color = 'var(--ember)', width = 92, hei
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
   return (
-    <svg width={width} height={height} style={{ display: 'block', overflow: 'visible' }}>
-      <polyline points={pts.join(' ')} fill="none" strokeWidth="1.8"
+    <svg className="sparkline" width={width} height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" style={{ maxWidth: '100%', height: 'auto', overflow: 'hidden' }}>
+      <polyline points={pts.join(' ')} fill="none" strokeWidth="2"
         strokeLinecap="round" strokeLinejoin="round" style={{ stroke: color }} />
     </svg>
   );

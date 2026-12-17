@@ -100,13 +100,13 @@ export default function Progress() {
   const big3 = (lifts.squat || 0) + (lifts.bench || 0) + (lifts.deadlift || 0);
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         <Reveal>
           <div className="row-between" style={{ flexWrap: 'wrap', gap: 14 }}>
             <div>
               <div className="eyebrow">Progress</div>
-              <h1 style={{ fontSize: 'clamp(1.8rem,3.6vw,2.4rem)', marginTop: 6 }}>The receipts.</h1>
+              <h1 className="page-title">The receipts.</h1>
               <p className="small muted" style={{ marginTop: 8, maxWidth: '62ch' }}>
                 {nf(h.total_sessions || 0)} sessions · {compact(h.total_minutes || 0)} minutes · {big3 ? `${nf(big3)} kg estimated big-three total` : 'log a squat, bench and deadlift to see your total'}.
               </p>

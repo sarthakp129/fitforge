@@ -13,18 +13,33 @@ const str = (key, fallback) => {
 };
 
 /**
- * Model fallback chain. Groq retired llama-3.3-70b-versatile and
- * llama-3.1-8b-instant for free/developer tiers on 2026-08-16, so the defaults
- * below are the currently served models. Everything is overridable via env.
+ * Provider auto-selection:
+ *   GEMINI_API_KEY -> Google AI Studio OpenAI-compatible endpoint (default when set)
+ *   GROQ_API_KEY   -> Groq OpenAI-compatible endpoint (fallback or AI_PROVIDER=groq)
  *
- *   GROQ_MODEL        -> "planning" model (higher quality)
- *   GROQ_MODEL_FAST   -> chat / quick answers (cheaper on tokens)
- *   GROQ_MODEL_CHAIN  -> comma separated fallbacks tried in order
+ * Overrides: AI_PROVIDER=gemini|groq, GEMINI_MODEL, GEMINI_MODEL_FAST,
+ * GEMINI_MODEL_CHAIN, GROQ_MODEL, GROQ_MODEL_FAST, GROQ_MODEL_CHAIN.
  */
-const PLANNING_DEFAULT = 'openai/gpt-oss-120b';
-const FAST_DEFAULT = 'openai/gpt-oss-20b';
+const GEMINI_FAST_DEFAULT = 'gemini-3.5-flash-lite';
+const GEMINI_CHAIN_DEFAULT = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
+const GROQ_PLANNING_DEFAULT = 'openai/gpt-oss-120b';
+const GROQ_FAST_DEFAULT = 'openai/gpt-oss-20b';
 
-const chain = str('GROQ_MODEL_CHAIN', '')
+const geminiKey = str('GEMINI_API_KEY', '');
+const groqKey = str('GROQ_API_KEY', '');
+const requestedProvider = str('AI_PROVIDER', '').toLowerCase();
+const aiProvider = requestedProvider === 'groq' && groqKey
+  ? 'groq'
+  : requestedProvider === 'gemini' && geminiKey
+    ? 'gemini'
+    : geminiKey
+      ? 'gemini'
+      : groqKey
+        ? 'groq'
+        : 'none';
+const useGemini = aiProvider === 'gemini';
+
+const chain = str(useGemini ? 'GEMINI_MODEL_CHAIN' : 'GROQ_MODEL_CHAIN', '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
@@ -32,7 +47,7 @@ const chain = str('GROQ_MODEL_CHAIN', '')
 export const config = {
   env: str('NODE_ENV', 'development'),
   isProd: str('NODE_ENV', 'development') === 'production',
-  port: num(process.env.PORT, 8080),
+  port: num(process.env.X_ZOHO_CATALYST_LISTEN_PORT || process.env.PORT, 8080),
   host: str('HOST', '0.0.0.0'),
 
   dataDir: str('DATA_DIR', process.env.VERCEL ? '/tmp/data' : './data'),
@@ -49,32 +64,42 @@ export const config = {
     .map((s) => s.trim())
     .filter(Boolean),
 
-  // --- groq / ai --------------------------------------------------------
+  // --- ai provider (stored under config.groq to keep callers minimal) ---
   groq: {
-    apiKey: str('GROQ_API_KEY', ''),
-    baseUrl: str('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
-    planningModel: str('GROQ_MODEL', PLANNING_DEFAULT),
-    fastModel: str('GROQ_MODEL_FAST', FAST_DEFAULT),
+    provider: aiProvider,
+    geminiApiKey: geminiKey,
+    apiKey: useGemini ? geminiKey : groqKey,
+    baseUrl: useGemini
+      ? str('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta/openai')
+      : str('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
+    planningModel: useGemini
+      ? str('GEMINI_MODEL', GEMINI_FAST_DEFAULT)
+      : str('GROQ_MODEL', GROQ_PLANNING_DEFAULT),
+    fastModel: useGemini
+      ? str('GEMINI_MODEL_FAST', GEMINI_FAST_DEFAULT)
+      : str('GROQ_MODEL_FAST', GROQ_FAST_DEFAULT),
     // de-duplicated: retrying the same model twice just burns RPM on a free key
     fallbackChain: [...new Set(
       chain.length
         ? chain
-        : [PLANNING_DEFAULT, FAST_DEFAULT, 'qwen/qwen3.8-27b']
+        : useGemini
+          ? GEMINI_CHAIN_DEFAULT
+          : [GROQ_PLANNING_DEFAULT, GROQ_FAST_DEFAULT, 'qwen/qwen3.8-27b']
     )],
-    // Free tier is 8K TPM / 30 RPM / 1K RPD on the current models.
-    // We stay well under it by default and let response headers tighten us.
-    tokensPerMinute: num(process.env.GROQ_TPM, 6000),
-    requestsPerMinute: num(process.env.GROQ_RPM, 20),
-    requestsPerDay: num(process.env.GROQ_RPD, 900),
-    maxTokensPlan: num(process.env.GROQ_MAX_TOKENS_PLAN, 900),
-    maxTokensChat: num(process.env.GROQ_MAX_TOKENS_CHAT, 500),
-    timeoutMs: num(process.env.GROQ_TIMEOUT_MS, 45000),
-    maxRetries: num(process.env.GROQ_MAX_RETRIES, 4),
-    // gpt-oss are reasoning models: reasoning tokens eat the TPM budget.
-    reasoningEffort: str('GROQ_REASONING_EFFORT', 'low'),
-    temperature: num(process.env.GROQ_TEMPERATURE, 0.6),
+    // Free-tier safe defaults so 1-2 concurrent users never stampede quota.
+    tokensPerMinute: useGemini ? num(process.env.GEMINI_TPM, 120000) : num(process.env.GROQ_TPM, 6000),
+    requestsPerMinute: useGemini ? num(process.env.GEMINI_RPM, 12) : num(process.env.GROQ_RPM, 20),
+    requestsPerDay: useGemini ? num(process.env.GEMINI_RPD, 200) : num(process.env.GROQ_RPD, 900),
+    maxTokensPlan: num(process.env.AI_MAX_TOKENS_PLAN || process.env.GROQ_MAX_TOKENS_PLAN, useGemini ? 1400 : 900),
+    maxTokensChat: num(process.env.AI_MAX_TOKENS_CHAT || process.env.GROQ_MAX_TOKENS_CHAT, 320),
+    timeoutMs: num(process.env.GROQ_TIMEOUT_MS, 25000),
+    maxRetries: num(process.env.GROQ_MAX_RETRIES, useGemini ? 2 : 4),
+    // gpt-oss are reasoning models; Gemini rejects reasoning_effort="none".
+    reasoningEffort: useGemini ? '' : str('GROQ_REASONING_EFFORT', 'low'),
+    temperature: num(process.env.GROQ_TEMPERATURE, 0.5),
     cacheTtlSeconds: num(process.env.GROQ_CACHE_TTL_SECONDS, 60 * 60 * 24 * 14),
-    enabled: bool(process.env.GROQ_ENABLED, true),
+    memoryCacheMax: num(process.env.AI_MEMORY_CACHE_MAX, 300),
+    enabled: bool(process.env.AI_ENABLED ?? process.env.GROQ_ENABLED, true),
   },
 
   // Deterministic local engine always available (works with zero API tokens).
@@ -98,7 +123,7 @@ if (config.groq.apiKey) {
 }
 
 export function missingSecrets() {
-  if (!config.groq.apiKey) required.push('GROQ_API_KEY');
+  if (!config.groq.apiKey) required.push('GEMINI_API_KEY (or GROQ_API_KEY)');
   if (config.isProd && !config.jwtSecret) required.push('JWT_SECRET');
   return [...new Set(required)];
 }
@@ -161,7 +186,7 @@ export function provisionJwtSecret() {
 export function auditSecrets() {
   const warn = [];
   if (!config.groq.apiKey) {
-    warn.push('GROQ_API_KEY is not set — plans and coach answers will come from the local engine.');
+    warn.push('Neither GEMINI_API_KEY nor GROQ_API_KEY is set — plans and coach answers will come from the local engine.');
   }
   if (config.isProd && config.corsOrigins.includes('*')) {
     warn.push('CORS_ORIGINS is "*" in production; set it to your own origin if the app is internet-facing.');

@@ -82,8 +82,10 @@ function logUsage({ userId, endpoint, model, usage, status, cached, latencyMs })
 }
 
 function wantsReasoningParam(model = '') {
-  return /gpt-oss/i.test(model) && config.groq.reasoningEffort;
+  return config.groq.provider === 'groq' && /gpt-oss/i.test(model) && config.groq.reasoningEffort;
 }
+
+const providerLabel = () => (config.groq.provider === 'gemini' ? 'Gemini' : 'Groq');
 
 async function callOnce({ messages, model, maxTokens, temperature, json, signal, endpoint, reasoningEffort }) {
   const body = {
@@ -114,10 +116,10 @@ async function callOnce({ messages, model, maxTokens, temperature, json, signal,
   try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
 
   if (!res.ok) {
-    const errPayload = data?.error || {};
-    const err = new GroqError(errPayload.message || `Groq responded ${res.status}`, {
+    const errPayload = data?.error || (Array.isArray(data) ? data[0]?.error : {}) || {};
+    const err = new GroqError(errPayload.message || `${providerLabel()} responded ${res.status}`, {
       status: res.status,
-      code: errPayload.code || errPayload.type || `http_${res.status}`,
+      code: errPayload.code || errPayload.type || errPayload.status || `http_${res.status}`,
       retryAfter: Number(res.headers.get('retry-after')) || 0,
       body: data,
     });
@@ -146,8 +148,8 @@ export async function complete(p) {
     maxTokens, model, onProgress,
   } = p;
 
-  if (!config.groq.enabled) throw new GroqError('AI is disabled on this server (GROQ_ENABLED=false).', { code: 'disabled', status: 503 });
-  if (!config.groq.apiKey) throw new GroqError('GROQ_API_KEY is not configured on the server.', { code: 'no_api_key', status: 503 });
+  if (!config.groq.enabled) throw new GroqError('AI is disabled on this server (AI_ENABLED=false).', { code: 'disabled', status: 503 });
+  if (!config.groq.apiKey) throw new GroqError('No AI API key configured on the server.', { code: 'no_api_key', status: 503 });
 
   const promptText = messages.map((m) => m.content).join('\n');
   const estimate = estimateTokens(promptText) + (maxTokens || 500);
@@ -255,9 +257,52 @@ let ttsVoice = null;
  * @param {{userId?:number, endpoint?:string}} meta
  */
 export async function transcribe(audio, contentType = 'audio/webm', meta = {}) {
-  if (!config.groq.apiKey) throw new GroqError('GROQ_API_KEY is not configured on the server.', { code: 'no_api_key', status: 503 });
+  if (!config.groq.apiKey) throw new GroqError('No AI API key configured on the server.', { code: 'no_api_key', status: 503 });
   if (!audio?.byteLength) throw new GroqError('Empty audio payload.', { code: 'empty_audio', status: 400 });
   if (audio.byteLength > 25 * 1024 * 1024) throw new GroqError('Audio exceeds the 25 MB provider cap.', { code: 'audio_too_large', status: 413 });
+
+  if (config.groq.provider === 'gemini') {
+    const cleanMime = String(contentType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const b64 = Buffer.from(audio).toString('base64');
+    await tokenBudget.reserve(120, {});
+    const started = Date.now();
+    let lastErr = null;
+    for (const candidate of config.groq.fallbackChain) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-goog-api-key': config.groq.geminiApiKey },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: 'Transcribe the spoken words accurately. Return only the plain transcript text with no commentary. If silent, return empty string.' },
+                  { inlineData: { mimeType: cleanMime, data: b64 } },
+                ],
+              }],
+            }),
+            signal: AbortSignal.timeout(config.groq.timeoutMs),
+          }
+        );
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = data?.error?.message || `Transcription failed (${res.status})`;
+          lastErr = new GroqError(msg, { status: res.status, code: data?.error?.status || `http_${res.status}` });
+          if (res.status === 404 || res.status === 503 || res.status === 429) continue;
+          break;
+        }
+        const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join(' ').trim();
+        const total = data?.usageMetadata?.totalTokenCount || 0;
+        logUsage({ userId: meta.userId, endpoint: 'ai.transcribe', model: candidate, usage: { total_tokens: total }, status: 'ok', cached: false, latencyMs: Date.now() - started });
+        return { text, model: candidate };
+      } catch (err) {
+        lastErr = err instanceof GroqError ? err : new GroqError(err.message, { status: 502, code: 'transcribe_upstream' });
+      }
+    }
+    logUsage({ userId: meta.userId, endpoint: 'ai.transcribe', model: config.groq.fastModel, usage: null, status: 'error', cached: false, latencyMs: Date.now() - started });
+    throw lastErr || new GroqError('Audio transcription failed.', { status: 502, code: 'transcribe_failed' });
+  }
 
   await tokenBudget.reserve(10, {}); // occupy a request slot only
   const form = new FormData();
@@ -294,7 +339,11 @@ export async function transcribe(audio, contentType = 'audio/webm', meta = {}) {
  * @param {string} text capped by the caller
  */
 export async function synthesize(text, meta = {}) {
-  if (!config.groq.apiKey) throw new GroqError('GROQ_API_KEY is not configured on the server.', { code: 'no_api_key', status: 503 });
+  // Gemini preview TTS takes >10s on free tier; browser speechSynthesis is instant and 0 tokens.
+  if (config.groq.provider === 'gemini') {
+    throw new GroqError('Use browser speech synthesis for instant replies.', { code: 'use_browser_tts', status: 503 });
+  }
+  if (!config.groq.apiKey) throw new GroqError('No AI API key configured on the server.', { code: 'no_api_key', status: 503 });
   const clean = String(text || '').trim().slice(0, 500);
   if (!clean) throw new GroqError('Nothing to say.', { code: 'empty_text', status: 400 });
 
@@ -340,17 +389,18 @@ export async function listModels() {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new GroqError(`Groq /models returned ${res.status}`, { status: res.status, body: text.slice(0, 400) });
+    throw new GroqError(`${providerLabel()} /models returned ${res.status}`, { status: res.status, body: text.slice(0, 400) });
   }
   const data = await res.json();
   return (data?.data || [])
-    .map((m) => ({ id: m.id, owned_by: m.owned_by, active: m.active !== false, context_window: m.context_window }))
-    .filter((m) => !/whisper|distil|guard|orpheus|tts|embedding/i.test(m.id))
+    .map((m) => ({ id: String(m.id || '').replace(/^models\//, ''), owned_by: m.owned_by || config.groq.provider, active: m.active !== false, context_window: m.context_window }))
+    .filter((m) => !/whisper|distil|guard|orpheus|tts|embedding|image|nano-banana/i.test(m.id))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export function aiStatus() {
   return {
+    provider: config.groq.provider,
     configured: Boolean(config.groq.apiKey),
     enabled: config.groq.enabled,
     // deliberately NO key fingerprint: even a masked prefix helps an attacker

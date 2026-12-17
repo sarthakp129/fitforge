@@ -5,7 +5,7 @@ import { ApiError } from '../middleware/errors.js';
 import config from '../config.js';
 import { aiStatus, listModels, GroqError } from '../services/groqClient.js';
 import { complete, transcribe, synthesize } from '../services/groqClient.js';
-import { generateTrainingPlan, generateNutritionPlan, coachChat, weeklyInsight, persistPlan, exerciseCoachingGuide } from '../services/aiService.js';
+import { generateTrainingPlan, generateNutritionPlan, coachChat, coachSuggestions, interpretVoiceCommand, weeklyInsight, persistPlan, exerciseCoachingGuide } from '../services/aiService.js';
 import { cacheStats, cachePurge } from '../services/aiCache.js';
 import tokenBudget from '../services/tokenBudget.js';
 import { ageFrom } from '../services/nutrition.js';
@@ -43,7 +43,7 @@ router.get('/status', auth, (req, res) => {
 
 let modelCache = { at: 0, data: null, error: null };
 router.get('/models', auth, async (req, res) => {
-  if (!config.groq.apiKey) throw new ApiError(503, 'GROQ_API_KEY is not configured.');
+  if (!config.groq.apiKey) throw new ApiError(503, 'No AI API key is configured.');
   if (Date.now() - modelCache.at > 300_000 || req.query.refresh) {
     try {
       modelCache = { at: Date.now(), data: await listModels(), error: null };
@@ -92,7 +92,7 @@ router.post('/test', auth, aiCooldown(3), async (req, res) => {
       error: err.code || 'error',
       message: err.message,
       hint: err.status === 401
-        ? 'GROQ_API_KEY was rejected. Check the key in your .env and restart the API.'
+        ? 'API key was rejected. Check GEMINI_API_KEY / GROQ_API_KEY in your .env and restart the API.'
         : err.status === 404
           ? 'Model not available on this key. See GET /api/ai/models for the live list.'
           : 'See GET /api/ai/status for budget state.',
@@ -339,17 +339,22 @@ router.get('/chat', auth, (req, res) => {
   res.json({ messages: rows });
 });
 
-router.get('/coach/suggest', auth, (req, res) => {
-  res.json({
-    prompts: [
-      'My bench has been stuck for 3 weeks — what do I change?',
-      'Build me a high-protein day under 2000 kcal.',
-      'My knees ache after squats. How do I keep training legs?',
-      'Am I recovering enough? Here is my sleep and volume.',
-      'What should I eat 90 minutes before a heavy session?',
-      'Rewrite my week — I only have 3 days and 40 minutes.',
-    ],
-  });
+router.post('/command', auth, aiCooldown(1), async (req, res) => {
+  enforceDailyAiLimit(req);
+  const text = String(req.body?.text || '').trim();
+  if (!text) throw new ApiError(400, 'Command text is required.');
+  if (text.length > 500) throw new ApiError(400, 'Keep the voice command under 500 characters.');
+  const profile = getProfile(req.user.id);
+  const currentView = String(req.body?.current_view || '/dashboard').slice(0, 40);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.date || '')) ? String(req.body.date) : today();
+  const out = await interpretVoiceCommand(req.user.id, profile, text, { currentView, date });
+  res.json({ ...out, budget: tokenBudget.snapshot() });
+});
+
+router.get('/coach/suggest', auth, async (req, res) => {
+  const profile = getProfile(req.user.id);
+  const out = await coachSuggestions(req.user.id, profile);
+  res.json(out);
 });
 
 router.delete('/chat', auth, (req, res) => {

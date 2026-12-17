@@ -13,14 +13,14 @@
  */
 import config from '../config.js';
 import { complete, GroqError } from './groqClient.js';
-import { cacheKey, cacheGet, cacheSet } from './aiCache.js';
+import { cacheKey, cacheGet, cacheSet, withInflight } from './aiCache.js';
 import {
   buildTrainingPlan, buildNutritionPlan, coachFallback,
   exerciseById, EQUIPMENT_FILTERS, EXERCISES,
 } from './planEngine.js';
 import { getFoodByIdOrName } from './foodService.js';
 import { macroTargets, tdee, round, clamp } from './nutrition.js';
-import { all, run, today } from '../db.js';
+import { all, get, run, today } from '../db.js';
 import tokenBudget from './tokenBudget.js';
 
 const titleCase = (s) => String(s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -380,16 +380,17 @@ export async function generateTrainingPlan(userId, profile, { mode = 'overlay', 
 
   if (!config.groq.apiKey || !config.groq.enabled) {
     engine.meta.source = 'engine';
-    engine.meta.reason = config.groq.apiKey ? 'AI disabled' : 'GROQ_API_KEY not configured';
+    engine.meta.reason = config.groq.apiKey ? 'AI disabled' : 'No AI API key configured';
     return engine;
   }
 
-  const ctx = {
-    profile: compactProfile(profile),
-    context: logCtx,
-    planSkeleton: planSkeletonFor('training', engine),
-    available: availableExerciseIds(profile.equipment).slice(0, 120),
-  };
+  return withInflight(key, async () => {
+    const ctx = {
+      profile: compactProfile(profile),
+      context: logCtx,
+      planSkeleton: planSkeletonFor('training', engine),
+      available: availableExerciseIds(profile.equipment).slice(0, 120),
+    };
 
   try {
     if (mode === 'full') {
@@ -456,6 +457,7 @@ export async function generateTrainingPlan(userId, profile, { mode = 'overlay', 
     if (!config.engineFallback) throw err;
     return engine;
   }
+  });
 }
 
 function mergeFullPlan(engine, ai) {
@@ -509,7 +511,7 @@ export async function generateNutritionPlan(userId, profile, { mode = 'full', cu
 
   if (!config.groq.apiKey || !config.groq.enabled) {
     engine.meta.source = 'engine';
-    engine.meta.reason = config.groq.apiKey ? 'AI disabled' : 'GROQ_API_KEY not configured';
+    engine.meta.reason = config.groq.apiKey ? 'AI disabled' : 'No AI API key configured';
     engine.meta.cuisine = cuisine;
     return engine;
   }
@@ -594,6 +596,14 @@ export async function generateNutritionPlan(userId, profile, { mode = 'full', cu
 
 export async function coachChat(userId, profile, message, { history = [], onProgress } = {}) {
   const budget = tokenBudget.snapshot();
+  const ctx = trainingContext(userId, profile);
+  const normQ = String(message || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 600);
+  const chatKey = cacheKey('coach_q', { u: userId, d: today(), ctx: contextSignature(ctx), q: normQ });
+  const hit = cacheGet(chatKey, { ttlSeconds: 600 });
+  if (hit?.payload?.text) {
+    return { ...hit.payload, source: 'cache', cached: true, usage: { total_tokens: 0 }, budget };
+  }
+
   const messages = [
     {
       role: 'system',
@@ -604,8 +614,8 @@ No medical diagnosis; refer out for pain, injury or eating-disorder signals. No 
     {
       role: 'user',
       content: `ATHLETE ${JSON.stringify(compactProfile(profile))}
-RECENT ${JSON.stringify(history.slice(-4).map((h) => ({ r: h.role, c: (h.content || '').slice(0, 160) })))}
-CONTEXT ${JSON.stringify(trainingContext(userId, profile))}
+RECENT ${JSON.stringify(history.slice(-4).map((h) => ({ r: h.role, c: (h.content || '').slice(0, 140) })))}
+CONTEXT ${JSON.stringify(ctx)}
 QUESTION ${String(message).slice(0, 600)}`,
     },
   ];
@@ -619,30 +629,225 @@ QUESTION ${String(message).slice(0, 600)}`,
     };
   }
 
-  try {
-    const res = await complete({
-      messages, endpoint: 'ai.coach', userId,
-      model: config.groq.fastModel,
-      maxTokens: config.groq.maxTokensChat,
-      onProgress,
-    });
-    return {
-      text: (res.text || '').trim() || coachFallback(profile, message),
-      source: 'ai',
-      model: res.model,
-      usage: res.usage,
-      latencyMs: res.latencyMs,
-      budget: tokenBudget.snapshot(),
-    };
-  } catch (err) {
-    return {
-      text: coachFallback(profile, message),
-      source: 'engine:error',
-      error: err.message,
-      model: null, usage: { total_tokens: 0 },
-      budget: tokenBudget.snapshot(),
-    };
+  return withInflight(chatKey, async () => {
+    try {
+      const res = await complete({
+        messages, endpoint: 'ai.coach', userId,
+        model: config.groq.fastModel,
+        maxTokens: config.groq.maxTokensChat,
+        onProgress,
+      });
+      const text = (res.text || '').trim() || coachFallback(profile, message);
+      if ((res.text || '').trim()) {
+        cacheSet(chatKey, 'coach_q', { text, model: res.model }, { model: res.model, tokens: res.usage?.total_tokens || 0 });
+      }
+      return {
+        text,
+        source: 'ai',
+        model: res.model,
+        usage: res.usage,
+        latencyMs: res.latencyMs,
+        budget: tokenBudget.snapshot(),
+      };
+    } catch (err) {
+      return {
+        text: coachFallback(profile, message),
+        source: 'engine:error',
+        error: err.message,
+        model: null, usage: { total_tokens: 0 },
+        budget: tokenBudget.snapshot(),
+      };
+    }
+  });
+}
+
+/* -------------------------- personalized prompts ------------------------- */
+
+function todayIntake(userId, date = today()) {
+  return get(
+    `SELECT ROUND(COALESCE(SUM(calories),0)) AS kcal, ROUND(COALESCE(SUM(protein_g),0),1) AS protein_g
+     FROM nutrition_logs WHERE user_id = ? AND date = ?`,
+    userId, date
+  ) || { kcal: 0, protein_g: 0 };
+}
+
+export async function coachSuggestions(userId, profile) {
+  const ctx = trainingContext(userId, profile);
+  const intake = todayIntake(userId);
+  const targets = macroTargets(profile);
+  const local = [
+    `What should I eat next to hit ${Math.max(0, Math.round(targets.protein_g - intake.protein_g))}g remaining protein?`,
+    `Adjust today's ${profile.session_minutes || 60}-minute session for ${profile.goal || 'recomp'}.`,
+    ctx.top_lifts?.[0] ? `How do I add 2.5 kg to my ${ctx.top_lifts[0].exercise_name}?` : 'Build my next progression target.',
+    'Review my recovery and suggest one fix this week.',
+  ];
+  const key = cacheKey('suggest', { u: userId, d: today(), ctx: contextSignature(ctx), k: Math.round(intake.kcal / 150) });
+  const hit = cacheGet(key, { ttlSeconds: 60 * 60 * 6 });
+  if (hit?.payload?.length) return { prompts: hit.payload, source: 'cache', cached: true };
+  if (!config.groq.apiKey || !config.groq.enabled) return { prompts: local, source: 'engine' };
+
+  return withInflight(key, async () => {
+    try {
+      const res = await complete({
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: `ATHLETE ${JSON.stringify(compactProfile(profile))}
+TODAY_LOGGED ${JSON.stringify({ kcal: intake.kcal, protein_g: intake.protein_g, kcal_left: Math.max(0, targets.calories - intake.kcal), p_left: Math.max(0, Math.round(targets.protein_g - intake.protein_g)) })}
+CONTEXT ${JSON.stringify({ top: (ctx.top_lifts || []).slice(0, 3), recent: (ctx.recent_sessions || []).slice(0, 2) })}
+Return minified JSON: {"prompts":["4 short personalized coach questions <=12 words each using real numbers or goal"]}` },
+        ],
+        json: true, endpoint: 'ai.coach.suggest', userId,
+        model: config.groq.fastModel, maxTokens: 180,
+      });
+      const prompts = arrStr(res.json?.prompts, 4)?.filter((s) => s.length > 6);
+      if (prompts?.length >= 2) {
+        cacheSet(key, 'suggest', prompts, { model: res.model, tokens: res.usage?.total_tokens || 0 });
+        return { prompts, source: 'ai', model: res.model };
+      }
+    } catch { /* degrade cleanly */ }
+    return { prompts: local, source: 'engine' };
+  });
+}
+
+/* ----------------------------- voice commands ---------------------------- */
+
+const ALLOW_PATHS = new Set(['/dashboard', '/training', '/nutrition', '/progress', '/settings']);
+const ALLOW_MEALS = new Set(['breakfast', 'lunch', 'dinner', 'snack', 'pre_workout', 'post_workout']);
+
+export function parseFastVoiceCommand(rawText) {
+  const s = String(rawText || '').trim().toLowerCase().replace(/[.!?]+$/g, '').replace(/\s+/g, ' ');
+  if (!s) return null;
+
+  const navMap = [
+    [/^(?:go to|open|show|take me to)\s+(?:the\s+)?(?:dashboard|home)\b/, '/dashboard', 'Opening Dashboard.'],
+    [/^(?:go to|open|show|take me to)\s+(?:the\s+)?(?:training|workouts?|gym|plan)\b/, '/training', 'Opening Training.'],
+    [/^(?:go to|open|show|take me to)\s+(?:the\s+)?(?:nutrition|diet|food|meals?|calories?)\b/, '/nutrition', 'Opening Nutrition.'],
+    [/^(?:go to|open|show|take me to)\s+(?:the\s+)?(?:progress|analytics|stats?|charts?|prs?)\b/, '/progress', 'Opening Progress.'],
+    [/^(?:go to|open|show|take me to)\s+(?:the\s+)?(?:settings|profile|account)\b/, '/settings', 'Opening Settings.'],
+  ];
+  for (const [re, path, reply] of navMap) {
+    if (re.test(s)) return { type: 'navigate', path, reply };
   }
+  if (/^(?:start|begin)\s+(?:my\s+|today'?s?\s+)?(?:workout|session|training)\b/.test(s)) {
+    return { type: 'start_workout', reply: 'Starting your workout.' };
+  }
+  if (/^(?:open|show)\s+(?:the\s+)?(?:ai\s+)?coach\b/.test(s)) {
+    return { type: 'open_coach', reply: 'Opening Coach.' };
+  }
+  if (/^(?:open|show)\s+(?:the\s+)?(?:search|command(?:\s+palette)?)\b/.test(s)) {
+    return { type: 'open_search', reply: 'Opening search.' };
+  }
+  const wm = s.match(/^(?:log|record|add|save|set)?\s*(?:my\s+)?(?:body\s*)?(?:weight|weigh[\s-]*in)(?:\s+is|\s+at|\s+as|\s+to)?\s+(\d{2,3}(?:\.\d{1,2})?)\s*(kg|kilos?|kilograms?|lbs?|pounds?)?$/);
+  if (wm) {
+    const rawW = Number(wm[1]);
+    const kg = /lb|pound/.test(wm[2] || '') ? round(rawW * 0.453592, 1) : round(rawW, 1);
+    if (kg >= 25 && kg <= 350) return { type: 'log_weight', weight_kg: kg, body_fat_pct: null, reply: `Logged ${kg} kg.` };
+  }
+  return null;
+}
+
+function sanitizeVoiceAction(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const reply = str(raw.reply, 240) || '';
+  switch (raw.type) {
+    case 'navigate':
+      return ALLOW_PATHS.has(raw.path) ? { type: 'navigate', path: raw.path, reply: reply || `Opening ${raw.path.slice(1)}.` } : null;
+    case 'start_workout':
+      return { type: 'start_workout', reply: reply || 'Starting your workout.' };
+    case 'open_coach':
+      return { type: 'open_coach', question: str(raw.question, 400) || '', reply: reply || 'Opening Coach.' };
+    case 'open_search':
+      return { type: 'open_search', reply: reply || 'Opening search.' };
+    case 'generate_plan': {
+      const kind = raw.kind === 'nutrition' ? 'nutrition' : 'training';
+      return { type: 'generate_plan', kind, reply: reply || `Opening ${kind} plan generator.` };
+    }
+    case 'log_weight': {
+      const kg = round(Number(raw.weight_kg), 1);
+      if (!Number.isFinite(kg) || kg < 25 || kg > 350) return null;
+      const bf = raw.body_fat_pct != null && Number.isFinite(Number(raw.body_fat_pct)) ? clamp(round(Number(raw.body_fat_pct), 1), 3, 65) : null;
+      return { type: 'log_weight', weight_kg: kg, body_fat_pct: bf, reply: reply || `Logged ${kg} kg.` };
+    }
+    case 'log_meal': {
+      const items = (Array.isArray(raw.items) ? raw.items : []).slice(0, 8).map((it) => {
+        const food_name = str(it?.food_name, 100);
+        if (!food_name) return null;
+        return {
+          food_name,
+          meal_type: ALLOW_MEALS.has(it.meal_type) ? it.meal_type : 'snack',
+          grams: clamp(Math.round(Number(it.grams) || 100), 1, 3000),
+          calories: clamp(Math.round(Number(it.calories) || 0), 0, 5000),
+          protein_g: clamp(round(Number(it.protein_g) || 0, 1), 0, 500),
+          carbs_g: clamp(round(Number(it.carbs_g) || 0, 1), 0, 500),
+          fat_g: clamp(round(Number(it.fat_g) || 0, 1), 0, 500),
+        };
+      }).filter(Boolean);
+      if (!items.length) return null;
+      const totalKcal = Math.round(items.reduce((s, i) => s + i.calories, 0));
+      const totalP = round(items.reduce((s, i) => s + i.protein_g, 0), 1);
+      return { type: 'log_meal', items, reply: reply || `Logged ${items.length} item(s): ${totalKcal} kcal, ${totalP}g protein.` };
+    }
+    case 'ask_coach':
+      return reply ? { type: 'ask_coach', reply } : null;
+    default:
+      return null;
+  }
+}
+
+export async function interpretVoiceCommand(userId, profile, text, { currentView = '/dashboard', date = today() } = {}) {
+  const clean = String(text || '').trim().slice(0, 500);
+  if (!clean) throw new Error('Command text is required.');
+
+  const fast = parseFastVoiceCommand(clean);
+  if (fast) return { action: fast, reply: fast.reply, source: 'fast_router', cached: false, tokens: 0 };
+
+  const intake = todayIntake(userId, date);
+  const targets = macroTargets(profile);
+  const key = cacheKey('cmd', { u: userId, d: date, v: currentView, k: Math.round(intake.kcal / 150), t: clean.toLowerCase().replace(/\s+/g, ' ') });
+  const hit = cacheGet(key, { ttlSeconds: 3600 });
+  if (hit?.payload) return { ...hit.payload, source: 'cache', cached: true, tokens: 0 };
+
+  if (!config.groq.apiKey || !config.groq.enabled) {
+    const reply = coachFallback(profile, clean);
+    return { action: { type: 'ask_coach', reply }, reply, source: 'engine', cached: false, tokens: 0 };
+  }
+
+  return withInflight(key, async () => {
+    try {
+      const res = await complete({
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: `You are FitForge voice command router + coach. Convert the spoken request into ONE valid JSON action.
+VIEW: ${currentView} | DATE: ${date}
+ATHLETE: ${JSON.stringify(compactProfile(profile))}
+TODAY: ${JSON.stringify({ kcal: intake.kcal, protein_g: intake.protein_g, kcal_left: Math.max(0, targets.calories - intake.kcal), p_left: Math.max(0, Math.round(targets.protein_g - intake.protein_g)) })}
+ALLOWED ACTIONS:
+1. {"type":"navigate","path":"/dashboard|/training|/nutrition|/progress|/settings","reply":"<=12 words"}
+2. {"type":"start_workout","reply":"<=12 words"}
+3. {"type":"generate_plan","kind":"training|nutrition","reply":"<=15 words"}
+4. {"type":"log_weight","weight_kg":number,"body_fat_pct":number|null,"reply":"<=15 words"}
+5. {"type":"log_meal","items":[{"food_name":string,"meal_type":"breakfast|lunch|dinner|snack|pre_workout|post_workout","grams":number,"calories":number,"protein_g":number,"carbs_g":number,"fat_g":number}],"reply":"<=18 words"} (estimate realistic Indian/global home-cooked macros when user reports food eaten)
+6. {"type":"ask_coach","reply":"<=55 words plain spoken answer using real numbers"}
+UTTERANCE: "${clean}"` },
+        ],
+        json: true, endpoint: 'ai.command', userId,
+        model: config.groq.fastModel, maxTokens: 320,
+      });
+      const action = sanitizeVoiceAction(res.json);
+      if (action) {
+        const out = { action, reply: action.reply, source: 'ai', model: res.model, tokens: res.usage?.total_tokens || 0, cached: false };
+        // Do not cache mutable logging commands for long, just identical retry protection via short TTL in caller
+        if (action.type === 'navigate' || action.type === 'ask_coach' || action.type === 'start_workout') {
+          cacheSet(key, 'cmd', { action, reply: action.reply, model: res.model }, { model: res.model, tokens: out.tokens });
+        }
+        return out;
+      }
+    } catch (err) {
+      console.warn('[aiService] interpretVoiceCommand failed:', err.message);
+    }
+    const reply = coachFallback(profile, clean);
+    return { action: { type: 'ask_coach', reply }, reply, source: 'engine', cached: false, tokens: 0 };
+  });
 }
 
 /* ------------------------------- insights -------------------------------- */

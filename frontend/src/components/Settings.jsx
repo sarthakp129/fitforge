@@ -9,9 +9,9 @@ import useScrollSpy from '../hooks/useScrollSpy.js';
 import GoogleSignIn from './GoogleSignIn.jsx';
 
 const SECTIONS = [
-  { id: 'sec-profile', label: 'Athlete Profile' },
-  { id: 'sec-preferences', label: 'Units & Saved Meals' },
-  { id: 'sec-account', label: 'Account & Security' },
+  { id: 'sec-profile', label: 'Profile' },
+  { id: 'sec-preferences', label: 'Preferences' },
+  { id: 'sec-account', label: 'Account' },
 ];
 
 const TIMEZONES = [
@@ -153,12 +153,12 @@ export default function Settings() {
   const favoriteExercises = Array.isArray(form.favorite_exercises) ? form.favorite_exercises : [];
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         <Reveal>
           <div>
             <div className="eyebrow">Settings</div>
-            <h1 style={{ fontSize: 'clamp(1.8rem,3.6vw,2.4rem)', marginTop: 6 }}>Profile, AI and account.</h1>
+            <h1 className="page-title">Profile, AI and account.</h1>
             <p className="small muted" style={{ marginTop: 8, maxWidth: '62ch' }}>
               Signed in as <span className="strong">{user?.email}</span>. Changing your profile recalculates metabolic targets and invalidates cached plans.
             </p>
@@ -167,13 +167,12 @@ export default function Settings() {
 
         {/* sticky section list (desktop) + content column */}
         <div className="set-grid-layout">
-          <nav className="stack g6 sticky-col" aria-label="Settings sections">
+          <nav className="settings-nav sticky-col" aria-label="Settings sections">
             {SECTIONS.map((sec) => (
               <button
                 key={sec.id}
                 type="button"
-                className={`nav-link ${active === sec.id ? 'nav-link-active' : ''}`}
-                style={{ textAlign: 'left', width: '100%' }}
+                className={`nav-link settings-nav-btn ${active === sec.id ? 'nav-link-active' : ''}`}
                 onClick={() => document.getElementById(sec.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               >
                 {sec.label}
@@ -230,7 +229,7 @@ export default function Settings() {
 
                   {derived?.macros && (
                     <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-                      <Chip tone="teal">BMR {nf(derived.bmr)}</Chip>
+                      {derived.bmr ? <Chip tone="teal">BMR {nf(derived.bmr)}</Chip> : null}
                       <Chip tone="teal">TDEE {nf(derived.tdee)}</Chip>
                       <Chip tone="ember">{nf(derived.macros.calories)} kcal</Chip>
                       <Chip>P {derived.macros.protein_g} g</Chip>

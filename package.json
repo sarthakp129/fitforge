@@ -11,7 +11,8 @@
     "dev": "npm --prefix frontend run dev",
     "build": "npm --prefix frontend install && npm --prefix frontend run build",
     "start": "node --no-warnings backend/src/index.js",
-    "test": "npm --prefix backend test && npm --prefix frontend run test:render"
+    "test": "npm --prefix backend test && npm --prefix frontend run test:render",
+    "deploy:catalyst": "node scripts/deploy-catalyst.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

@@ -497,7 +497,7 @@ function SessionLogger({ session, history = [], onClose, onSaved }) {
     <div className="stack gap-16">
       <Card solid className="stack gap-12">
         <div className="row-between" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div className="stack gap-4 flex-1" style={{ minWidth: 200 }}>
+          <div className="stack gap-4 flex-1" style={{ minWidth: 'min(100%, 200px)' }}>
             <span className="eyebrow">Live session</span>
             <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Workout name" className="strong" style={{ fontSize: '1.05rem' }} />
           </div>
@@ -515,14 +515,14 @@ function SessionLogger({ session, history = [], onClose, onSaved }) {
       {rows.map((row, ri) => (
         <Card key={`${row.exercise_id}-${ri}`} className="stack gap-12">
           <div className="row-between gap-12" style={{ flexWrap: 'wrap' }}>
-            <div className="flex-1" style={{ minWidth: 180 }}>
+            <div className="flex-1" style={{ minWidth: 'min(100%, 180px)' }}>
               <div className="ex-name">{row.exercise_name}</div>
               <div className="ex-meta">
                 <span>target <b>{row.target_reps}</b></span>
                 {row.last && <span style={{ color: 'var(--teal)' }}>last <b>{nf(row.last.weight_kg, 1)} kg × {row.last.reps}</b> · {fmtDate(row.last.date)}</span>}
               </div>
             </div>
-            <div className="row gap-6">
+            <div className="row gap-6 flex-wrap">
               <Button variant="soft" size="sm" onClick={() => setGuideRowIdx(ri)} aria-label="AI coaching cues and warmup" title="AI coaching cues, warmup pyramid, and biomechanics"><Icon name="spark" size={13} /> AI Guide</Button>
               <Button variant="ghost" size="sm" onClick={() => setSubRowIdx(ri)} aria-label="Swap exercise" title="Find biomechanical substitutes"><Icon name="refresh" size={13} /> Swap</Button>
               <Field label="" className="gap-4">
@@ -576,7 +576,7 @@ function SessionLogger({ session, history = [], onClose, onSaved }) {
 
       <div className="row gap-10" style={{ flexWrap: 'wrap' }}>
         <Button variant="ghost" onClick={() => setPickerOpen(true)}><Icon name="plus" size={15} /> Add exercise</Button>
-        <Input placeholder="Session notes — how it felt, bar speed, niggles…" value={notes} onChange={(e) => setNotes(e.target.value)} className="flex-1" style={{ minWidth: 200 }} />
+        <Input placeholder="Session notes — how it felt, bar speed, niggles…" value={notes} onChange={(e) => setNotes(e.target.value)} className="flex-1" style={{ minWidth: 'min(100%, 180px)' }} />
         <SelectMenu width={140} value={rpe} onChange={setRpe} options={[
           { value: '', label: 'Session RPE' },
           ...[6, 7, 8, 9, 10].map((r) => ({ value: String(r), label: `${r} / 10` })),
@@ -901,6 +901,12 @@ export default function Training() {
   useEffect(() => { load(); }, [load]);
   // a session handed over from the Dashboard opens straight into the logger
   useEffect(() => { if (pendingSession) { setSession(pendingSession); setTab('log'); } }, [pendingSession]);
+  useEffect(() => {
+    if (!location.state?.autoStart || loading || session) return;
+    if (plan?.schedule?.[0]) startDay(plan.schedule[0]);
+    else { setSession({ title: 'Freestyle session', focus: 'full_body', exercises: [] }); setTab('log'); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state?.autoStart, loading]);
 
   const generate = async (force = false) => {
     setGenerating(true);
@@ -974,13 +980,13 @@ export default function Training() {
   const day = plan?.schedule?.[activeDay];
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         <Reveal>
           <div className="row-between" style={{ flexWrap: 'wrap', gap: 14 }}>
             <div>
               <div className="eyebrow">Training</div>
-              <h1 style={{ fontSize: 'clamp(1.8rem,3.6vw,2.4rem)', marginTop: 6 }}>{plan?.meta?.name || 'Your training plan'}</h1>
+              <h1 className="page-title">{plan?.meta?.name || 'Your training plan'}</h1>
               {plan && <p className="small muted" style={{ marginTop: 6 }}>{humanOverview(plan)}</p>}
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
@@ -1014,7 +1020,7 @@ export default function Training() {
                   </Button>
                   {plan && (
                     <Button variant="ghost" onClick={() => generate(true)} disabled={generating}>
-                      <Icon name="refresh" size={15} /> Force fresh (skip cache)
+                      <Icon name="refresh" size={15} /> Rebuild fresh
                     </Button>
                   )}
                   {generating && abortRef.current && (

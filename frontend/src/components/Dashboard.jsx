@@ -97,14 +97,14 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         {/* ------------------------------ header ---------------------------- */}
         <Reveal>
           <div className="row-between" style={{ flexWrap: 'wrap', gap: 16 }}>
             <div>
               <div className="eyebrow">{relativeDay(todayISO())} · {fmtDate(todayISO(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-              <h1 style={{ fontSize: 'clamp(1.9rem,4vw,2.7rem)', marginTop: 6 }}>{greeting}, {firstName}.</h1>
+              <h1 className="page-title-lg">{greeting}, {firstName}.</h1>
               <p className="small muted" style={{ marginTop: 8, maxWidth: '62ch' }}>
                 {weekSentence(headline, stats)}
               </p>
@@ -128,7 +128,6 @@ export default function Dashboard() {
                 <span className="mono tiny strong">{headline.sessions || 0}/{profile.days_per_week || 4}</span>
                 <span className="tiny muted">sessions</span>
               </span>
-              <Button variant="ghost" size="sm" onClick={openWeighIn}><Icon name="plus" size={14} /> Weigh-in</Button>
             </div>
           </div>
         </Reveal>
@@ -137,18 +136,18 @@ export default function Dashboard() {
         <Reveal delay={30}>
           <div className="quick-actions">
             <Button variant="ember" size="sm" onClick={() => navigate('/training')}>
-              <Icon name="play" size={14} /> Start workout
+              <Icon name="play" size={14} /> Workout
             </Button>
             <Button variant="soft" size="sm" onClick={() => navigate('/nutrition')}>
               <Icon name="flame" size={14} /> Log meal
             </Button>
             <Button variant="ghost" size="sm" onClick={openWeighIn}>
-              <Icon name="plus" size={14} /> Log weigh-in
+              <Icon name="plus" size={14} /> Weigh-in
             </Button>
             <Button variant="soft" size="sm" onClick={() => setCoachOpen(true)} title="Press ⌘J or Ctrl+J anywhere" aria-label="Ask coach (shortcut: Command J or Control J)">
-              <Icon name="spark" size={14} /> Ask coach <span className="kbd" aria-hidden="true" style={{ fontSize: '0.72rem', marginLeft: 4 }}>⌘J</span>
+              <Icon name="spark" size={14} /> Coach <span className="kbd" aria-hidden="true" style={{ fontSize: '0.72rem', marginLeft: 4 }}>⌘J</span>
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setCmdOpen(true)} title="Press ⌘K or Ctrl+K anywhere" aria-label="Search (shortcut: Command K or Control K)">
+            <Button variant="ghost" size="sm" className="hide-sm" onClick={() => setCmdOpen(true)} title="Press ⌘K or Ctrl+K anywhere" aria-label="Search (shortcut: Command K or Control K)">
               <Icon name="search" size={14} /> Search <span className="kbd" aria-hidden="true" style={{ fontSize: '0.72rem', marginLeft: 4 }}>⌘K</span>
             </Button>
           </div>
@@ -158,7 +157,7 @@ export default function Dashboard() {
         <div className="grid grid-4">
           <Reveal delay={0}>
             <Stat
-              label="Volume this week"
+              label="Weekly volume"
               value={compact(headline.volume_this_week_kg || 0)}
               unit="kg"
               tone="ember"
@@ -221,9 +220,9 @@ export default function Dashboard() {
                     style={{ width: `${Math.min(100, pct(totals.calories, target.calories))}%` }}
                   />
                 </div>
-                <div className="row-between tiny muted">
-                  <span>Protein: <strong style={{ color: 'var(--teal)' }}>{totals.protein_g || 0}g</strong> / {target.protein_g}g</span>
-                  <span>{pct(totals.calories, target.calories)}%</span>
+                <div className="stat-head tiny muted">
+                  <span className="truncate">Protein <strong style={{ color: 'var(--teal)' }}>{Math.round(totals.protein_g || 0)}g</strong>/{target.protein_g}g</span>
+                  <span className="mono">{pct(totals.calories, target.calories)}%</span>
                 </div>
               </div>
             </Stat>

@@ -18,6 +18,7 @@ const demoAthleteProfile = {
 };
 
 let toastId = 0;
+let bootPromise = null;
 
 export const useStore = create((set, get) => ({
   /* ------------------------------- state -------------------------------- */
@@ -65,21 +66,23 @@ export const useStore = create((set, get) => ({
 
   async boot() {
     if (get().booted) return;
-    set({ booted: true });
-    get().fetchAuthConfig().catch(() => {});
-    try {
-      const me = await api.auth.me();
-      set({ token: 'session', user: me.user, profile: { ...emptyProfile, ...me.profile }, derived: { macros: me.targets, tdee: me.tdee } });
-      await get().refreshAiStatus();
-      get().fetchSavedMeals().catch(() => {});
-    } catch (err) {
-      setToken(null);
-      set({ token: null, user: null });
-      // Public landing pages intentionally receive 401 here; status is still
-      // useful for the anonymous product shell.
-      get().refreshAiStatus().catch(() => {});
-      if (err.status !== 401) get().toast(err.message, 'err');
-    }
+    if (bootPromise) return bootPromise;
+    bootPromise = (async () => {
+      get().fetchAuthConfig().catch(() => {});
+      try {
+        const me = await api.auth.me();
+        set({ token: 'session', user: me.user, profile: { ...emptyProfile, ...me.profile }, derived: { macros: me.targets, tdee: me.tdee } });
+        await get().refreshAiStatus();
+        get().fetchSavedMeals().catch(() => {});
+      } catch (err) {
+        setToken(null);
+        set({ token: null, user: null });
+        if (err.status !== 401) get().toast(err.message, 'err');
+      } finally {
+        set({ booted: true });
+      }
+    })();
+    return bootPromise;
   },
 
   async login(email, password) {

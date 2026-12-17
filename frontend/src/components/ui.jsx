@@ -9,12 +9,12 @@ export const Card = ({ children, className = '', solid = false, pad = '', hover 
 
 export const CardHead = ({ title, subtitle, right, eyebrow }) => (
   <div className="card-head">
-    <div className="flex-1">
+    <div className="card-head-main">
       {eyebrow && <div className="eyebrow" style={{ marginBottom: 4 }}>{eyebrow}</div>}
       {title && <div className="card-title">{title}</div>}
       {subtitle && <div className="small muted" style={{ marginTop: 3 }}>{subtitle}</div>}
     </div>
-    {right}
+    {right && <div className="card-head-right">{right}</div>}
   </div>
 );
 
@@ -101,16 +101,16 @@ export const Segmented = ({ options, value, onChange, size = '' }) => (
 );
 
 export const Stat = ({ label, value, unit, sub, tone = '', icon, children }) => (
-  <Card hover className="stack gap-8" style={{ padding: 18 }}>
-    <div className="row-between">
-      <span className="eyebrow">{label}</span>
-      {icon}
+  <Card hover className="stack gap-8 stat-card">
+    <div className="stat-head">
+      <span className="eyebrow stat-label">{label}</span>
+      {icon && <span className="stat-icon">{icon}</span>}
     </div>
-    <div className="row gap-6" style={{ alignItems: 'baseline' }}>
+    <div className="row gap-6 stat-value-row" style={{ alignItems: 'baseline' }}>
       <span className="num-hero" style={tone === 'ember' ? { color: 'var(--ember)' } : tone === 'teal' ? { color: 'var(--teal)' } : tone === 'ok' ? { color: 'var(--ok)' } : undefined}>
         {value}
       </span>
-      {unit && <span className="small muted strong">{unit}</span>}
+      {unit && <span className="small muted strong stat-unit">{unit}</span>}
     </div>
     {sub && <div className="tiny muted">{sub}</div>}
     {children}
@@ -231,12 +231,12 @@ export const Modal = ({ open, onClose, title, subtitle, children, wide = false, 
         aria-modal="true"
         aria-label={title}
       >
-        <div className="row-between" style={{ marginBottom: 18 }}>
-          <div>
+        <div className="row-between modal-head" style={{ marginBottom: 18 }}>
+          <div className="flex-1">
             {title && <h3>{title}</h3>}
             {subtitle && <div className="small muted" style={{ marginTop: 4 }}>{subtitle}</div>}
           </div>
-          <Button variant="icon" onClick={onClose} aria-label="Close">
+          <Button variant="icon" onClick={onClose} aria-label="Close" style={{ flex: 'none' }}>
             <Icon name="close" />
           </Button>
         </div>
@@ -336,6 +336,7 @@ const PATHS = {
   mic: 'M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zM19 11v1a7 7 0 0 1-14 0v-1M12 19v3M9 22h6',
   upload: 'M12 16V4M6 10l6-6 6 6M4 20h16',
   speaker: 'M11 5 6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8',
+  mute: 'M11 5 6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35',
   star: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
   copy: 'M8 4v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7.2a2 2 0 0 0-.6-1.4L16.1 2.6A2 2 0 0 0 14.7 2H10a2 2 0 0 0-2 2zM16 18v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2',

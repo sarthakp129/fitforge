@@ -85,6 +85,26 @@ export function startDictation({ lang, onInterim, onFinal, onError } = {}) {
   return () => { try { rec.stop(); } catch { /* already stopped */ } };
 }
 
+/** Zero-token browser text-to-speech fallback (works without server TTS). */
+export function speakText(text) {
+  if (typeof window === 'undefined' || !window.speechSynthesis) return false;
+  const clean = String(text || '').trim().slice(0, 420);
+  if (!clean) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.04;
+    window.speechSynthesis.speak(u);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function stopSpeaking() {
+  try { window?.speechSynthesis?.cancel(); } catch { /* ignore */ }
+}
+
 /** Map SpeechRecognition error names to sentences a human can act on. */
 export function speechErrorMessage(err) {
   switch (err?.name) {

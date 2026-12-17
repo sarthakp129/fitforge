@@ -139,18 +139,18 @@ export default function Onboarding({ onDone }) {
   };
 
   return (
-    <div className="shell" style={{ paddingTop: 'calc(var(--nav-h) + 26px)' }}>
+    <div className="shell page-shell">
       <div className="wrap stack gap-24">
         <div className="row-between" style={{ flexWrap: 'wrap', gap: 16 }}>
           <div>
             <div className="eyebrow">Setup · step {step + 1} of {STEPS.length}</div>
-            <h1 style={{ fontSize: 'clamp(1.8rem,3.6vw,2.4rem)', marginTop: 6 }}>Build your baseline.</h1>
+            <h1 className="page-title">Build your baseline.</h1>
             <p className="small muted" style={{ marginTop: 6, maxWidth: '60ch' }}>
               Drag, don’t type. Everything here feeds the plan generator — and the summary on the
               right updates live so you can see the maths.
             </p>
           </div>
-          <div className="stack gap-8" style={{ minWidth: 220, flex: 1, maxWidth: 360 }}>
+          <div className="stack gap-8" style={{ minWidth: 'min(100%, 220px)', flex: 1, maxWidth: 360 }}>
             <div
               className="stepbar"
               role="progressbar"

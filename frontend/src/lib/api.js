@@ -230,6 +230,7 @@ export const api = {
     activate: (id) => request(`/api/ai/plans/${id}/activate`, { method: 'POST' }),
     removePlan: (id) => request(`/api/ai/plans/${id}`, { method: 'DELETE' }),
     coach: (message, sessionId = 'default') => request('/api/ai/coach', { method: 'POST', body: { message, session_id: sessionId } }),
+    command: (text, opts = {}) => request('/api/ai/command', { method: 'POST', body: { text, ...opts } }),
     chat: (sessionId = 'default') => request(`/api/ai/chat?session_id=${sessionId}`),
     clearChat: () => request('/api/ai/chat', { method: 'DELETE' }),
     suggestions: () => request('/api/ai/coach/suggest'),

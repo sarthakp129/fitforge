@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import UserMenu from './UserMenu.jsx';
 import ScrollProgress from './ScrollProgress.jsx';
+import VoiceCommand from '../components/VoiceCommand.jsx';
 import { Icon, Chip } from '../components/ui.jsx';
 import { nf } from '../lib/format.js';
 import useStore from '../store/useStore.js';
@@ -42,7 +43,7 @@ export default function TopBar() {
             aria-label="FitForge dashboard"
             style={{ background: 'transparent', border: 0, cursor: 'pointer', padding: 0 }}
           >
-            <span className="brand-mark"><Icon name="dumbbell" size={16} style={{ color: 'var(--ember)' }} /></span>
+            <span className="brand-mark brand-logo"><img src="/logo-mark.png" alt="FitForge" width="28" height="28" /></span>
             FitForge
           </button>
 
@@ -60,6 +61,7 @@ export default function TopBar() {
           </div>
 
           <div className="row gap-8" style={{ marginLeft: 'auto' }}>
+            <VoiceCommand />
             <button
               type="button"
               className="nav-tool-btn"

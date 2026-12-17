@@ -17,9 +17,24 @@ export default function CoachDrawer() {
   const { handleError, toast, coachOpen, setCoachOpen } = useStore();
   const open = coachOpen;
   const setOpen = setCoachOpen;
-  const [voiceReplies, setVoiceReplies] = useState(false);
+  const [voiceReplies, setVoiceReplies] = useState(() => {
+    try {
+      const saved = localStorage.getItem('fitforge_voice_replies');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const fabRef = useRef(null);
   const panelRef = useRef(null);
+
+  const toggleVoiceReplies = () => {
+    setVoiceReplies((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('fitforge_voice_replies', String(next)); } catch {}
+      return next;
+    });
+  };
 
   // Global Cmd+J / Ctrl+J listener to toggle coach
   useEffect(() => {
@@ -66,7 +81,6 @@ export default function CoachDrawer() {
     }
   };
 
-
   return (
     <>
       <button
@@ -99,12 +113,15 @@ export default function CoachDrawer() {
               <Button
                 variant={voiceReplies ? 'ember' : 'ghost'}
                 size="sm"
-                onClick={() => setVoiceReplies((v) => !v)}
-                aria-label={voiceReplies ? 'Spoken replies on' : 'Spoken replies off'}
+                onClick={toggleVoiceReplies}
+                aria-label={voiceReplies ? 'Mute voice replies (speaker is on)' : 'Unmute voice replies (speaker is off)'}
                 aria-pressed={voiceReplies}
-                title="Speak coach replies aloud (uses the daily voice allowance)"
+                title={voiceReplies ? 'Spoken replies are ON by default (click to mute)' : 'Spoken replies are MUTED (click to enable)'}
               >
-                <Icon name="speaker" size={15} />
+                <Icon name={voiceReplies ? 'speaker' : 'mute'} size={15} />
+                <span className="tiny strong hide-sm" style={{ fontSize: '0.72rem', marginLeft: 3 }}>
+                  {voiceReplies ? 'Speaker ON' : 'Muted'}
+                </span>
               </Button>
               <Button variant="icon" size="sm" onClick={clear} aria-label="Clear conversation" title="Clear conversation">
                 <Icon name="trash" size={14} />

@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --port 5173",
     "test:render": "node scripts/render-test.mjs",
-    "test:e2e": "node scripts/e2e-test.mjs"
+    "test:e2e": "node scripts/e2e-test.mjs",
+    "test:visual": "node scripts/visual-audit.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
