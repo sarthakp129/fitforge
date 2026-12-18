@@ -8,7 +8,7 @@ import config, { missingSecrets, auditSecrets, provisionJwtSecret } from './conf
 import { seedDemo, DEMO_EMAIL } from '../scripts/seed.js';
 import { dbInfo, get } from './db.js';
 import { notFound, errorHandler, ApiError } from './middleware/errors.js';
-import { rateLimit } from './middleware/auth.js';
+import { rateLimit, concurrencyGuard, protectionStats } from './middleware/auth.js';
 import tokenBudget from './services/tokenBudget.js';
 import { attachLiveCoach, liveStats } from './services/liveCoach.js';
 import { semanticStats } from './services/embeddings.js';
@@ -95,6 +95,7 @@ app.get('/api/health', (req, res) => {
     version: '1.0.0',
     time: new Date().toISOString(),
     db: dbInfo.path,
+    protection: protectionStats(),
     ai: {
       provider: config.groq.provider,
       fallback_provider: config.groq.fallbackProvider,
@@ -136,6 +137,11 @@ app.get('/api', (req, res) => {
 });
 
 /* --------------------------------- api ---------------------------------- */
+
+// Global overload protection: cap concurrent API work and smooth per-IP bursts.
+const skipHealth = (req) => req.path === '/health';
+app.use('/api', concurrencyGuard({ maxInFlight: 40, skip: skipHealth }));
+app.use('/api', rateLimit({ windowMs: 60_000, max: 120, capacity: 120, refillPerSec: 2, skip: skipHealth }));
 
 app.use('/api/auth', rateLimit({ windowMs: 60_000, max: 60 }), authRoutes);
 app.use('/api/profile', profileRoutes);

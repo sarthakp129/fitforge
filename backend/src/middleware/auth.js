@@ -44,47 +44,130 @@ export function optionalAuth(req, res, next) {
   next();
 }
 
-/** Simple in-memory sliding window limiter, per key. */
-export function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip } = {}) {
-  const hits = new Map();
+const guardStats = {
+  rateLimited429: 0,
+  shed503: 0,
+  inFlight: 0,
+  peakInFlight: 0,
+};
+
+export const protectionStats = () => ({ ...guardStats });
+
+function pruneStale(map, maxKeys, isStale) {
+  if (map.size <= maxKeys) return;
+  for (const [k, v] of map) {
+    if (isStale(v)) map.delete(k);
+    if (map.size <= Math.floor(maxKeys * 0.75)) return;
+  }
+  // If every entry is fresh (flood of unique IPs), drop oldest FIFO entries to bound RAM.
+  while (map.size > maxKeys) map.delete(map.keys().next().value);
+}
+
+/**
+ * O(1) Token Bucket limiter per key with bounded memory (safe on 256 MB AppSail).
+ * Keeps the legacy `rateLimit({ windowMs, max, key })` signature so existing routes
+ * automatically gain burst smoothing, FIFO eviction, and standard RateLimit headers.
+ */
+export function rateLimit({
+  windowMs = 60_000,
+  max = 60,
+  capacity = max,
+  refillPerSec = max / Math.max(1, windowMs / 1000),
+  maxKeys = 4000,
+  skip = null,
+  key = (req) => req.ip || 'unknown',
+} = {}) {
+  const buckets = new Map();
   return (req, res, next) => {
-    const id = key(req);
+    if (skip?.(req)) return next();
+    const id = String(key(req) || 'unknown');
     const now = Date.now();
-    const bucket = (hits.get(id) || []).filter((t) => now - t < windowMs);
-    if (bucket.length >= max) {
-      const retryIn = Math.ceil((windowMs - (now - bucket[0])) / 1000);
-      res.set('Retry-After', String(retryIn));
+    let b = buckets.get(id);
+    if (!b) {
+      b = { tokens: capacity, lastRefill: now };
+    } else {
+      const elapsedSec = Math.max(0, (now - b.lastRefill) / 1000);
+      b.tokens = Math.min(capacity, b.tokens + elapsedSec * refillPerSec);
+      b.lastRefill = now;
+      buckets.delete(id); // refresh LRU order
+    }
+
+    const allowed = b.tokens >= 1;
+    if (allowed) b.tokens -= 1;
+    buckets.set(id, b);
+
+    const remaining = Math.max(0, Math.floor(b.tokens));
+    const resetSec = allowed ? 0 : Math.max(1, Math.ceil((1 - b.tokens) / Math.max(0.0001, refillPerSec)));
+    res.set('RateLimit-Limit', String(capacity));
+    res.set('RateLimit-Remaining', String(remaining));
+    if (resetSec) res.set('RateLimit-Reset', String(resetSec));
+
+    if (!allowed) {
+      guardStats.rateLimited429 += 1;
+      res.set('Retry-After', String(resetSec));
       return res.status(429).json({
         error: 'rate_limited',
-        message: `Too many requests. Try again in ${retryIn}s.`,
-        retryIn,
+        message: `Too many requests. Try again in ${resetSec}s.`,
+        retryIn: resetSec,
       });
     }
-    bucket.push(now);
-    hits.set(id, bucket);
-    if (hits.size > 5000) {
-      for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs * 2) hits.delete(k);
+
+    if (buckets.size > maxKeys) {
+      pruneStale(buckets, maxKeys, (v) => (now - v.lastRefill) > windowMs * 2);
     }
     next();
   };
 }
 
-/** Guards the expensive AI routes with a short per-user cooldown. */
-export function aiCooldown(seconds) {
+/** Shed excess concurrent API requests with 503 before the 256 MB instance OOMs. */
+export function concurrencyGuard({ maxInFlight = 40, skip = null } = {}) {
+  return (req, res, next) => {
+    if (skip?.(req)) return next();
+    if (guardStats.inFlight >= maxInFlight) {
+      guardStats.shed503 += 1;
+      res.set('Retry-After', '2');
+      return res.status(503).json({
+        error: 'server_busy',
+        message: 'Server is handling high traffic. Please retry in 2 seconds.',
+        retryIn: 2,
+      });
+    }
+    guardStats.inFlight += 1;
+    if (guardStats.inFlight > guardStats.peakInFlight) guardStats.peakInFlight = guardStats.inFlight;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      guardStats.inFlight = Math.max(0, guardStats.inFlight - 1);
+    };
+    res.on('finish', release);
+    res.on('close', release);
+    next();
+  };
+}
+
+/** Guards the expensive AI routes with a short per-user cooldown (bounded map). */
+export function aiCooldown(seconds, { maxKeys = 2000 } = {}) {
   const last = new Map();
   return (req, res, next) => {
-    const id = String(req.user?.id || req.ip);
+    const id = String(req.user?.id || req.ip || 'unknown');
     const prev = last.get(id) || 0;
     const now = Date.now();
     if (now - prev < seconds * 1000) {
       const wait = Math.ceil((seconds * 1000 - (now - prev)) / 1000);
+      guardStats.rateLimited429 += 1;
+      res.set('Retry-After', String(wait));
       return res.status(429).json({
         error: 'cooldown',
         message: `AI cooldown active. Try again in ${wait}s.`,
         retryIn: wait,
       });
     }
+    last.delete(id);
     last.set(id, now);
+    if (last.size > maxKeys) {
+      pruneStale(last, maxKeys, (ts) => (now - ts) > Math.max(60_000, seconds * 2000));
+    }
     next();
   };
 }

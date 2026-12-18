@@ -68,7 +68,7 @@ router.post('/register', rateLimit({ windowMs: 60_000, max: 8 }), async (req, re
   });
 });
 
-router.post('/demo', async (req, res) => {
+router.post('/demo', rateLimit({ windowMs: 60_000, max: 10 }), async (req, res) => {
   let user = get('SELECT * FROM users WHERE email = ?', DEMO_EMAIL);
   if (!user) {
     try {

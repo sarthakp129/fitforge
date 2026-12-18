@@ -1,6 +1,6 @@
 import { Router, raw } from 'express';
 import { all, get, run, today, parseJson } from '../db.js';
-import { auth, aiCooldown } from '../middleware/auth.js';
+import { auth, aiCooldown, rateLimit } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errors.js';
 import config from '../config.js';
 import { aiStatus, listModels, GroqError } from '../services/groqClient.js';
@@ -44,7 +44,7 @@ router.get('/status', auth, (req, res) => {
   res.json({ ...status, today: usage, cache: cacheStats(), semantic: semanticStats(), live: liveStats() });
 });
 
-router.get('/exercises/semantic', auth, async (req, res) => {
+router.get('/exercises/semantic', auth, rateLimit({ windowMs: 60_000, max: 20, key: (req) => `sem:${req.user.id}` }), async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 200);
   if (!q) throw new ApiError(400, 'Query parameter q is required.');
   const limit = Math.min(10, Math.max(1, Number(req.query.limit) || 5));
@@ -60,7 +60,7 @@ router.post('/live/token', auth, aiCooldown(2), async (req, res) => {
   }
 });
 
-router.post('/live/tool', auth, (req, res) => {
+router.post('/live/tool', auth, rateLimit({ windowMs: 60_000, max: 30, key: (req) => `tool:${req.user.id}` }), (req, res) => {
   const name = String(req.body?.name || '').trim();
   const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
   if (!name) throw new ApiError(400, 'Tool name is required.');
