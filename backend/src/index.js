@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import config, { missingSecrets, auditSecrets, provisionJwtSecret } from './config.js';
 import { seedDemo, DEMO_EMAIL } from '../scripts/seed.js';
-import { dbInfo, get } from './db.js';
+import { db, dbInfo, get } from './db.js';
 import { notFound, errorHandler, ApiError } from './middleware/errors.js';
 import { rateLimit, concurrencyGuard, protectionStats } from './middleware/auth.js';
 import tokenBudget from './services/tokenBudget.js';
@@ -73,19 +73,43 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false, limit: '2mb' }));
 
-if (!config.isProd) {
-  app.use((req, res, next) => {
-    const t = Date.now();
-    res.on('finish', () => {
-      if (req.path.startsWith('/api')) {
-        console.log(`${req.method} ${req.path} → ${res.statusCode} (${Date.now() - t}ms)`);
-      }
-    });
-    next();
+const jsonLogs = process.env.LOG_FORMAT === 'json' || config.isProd;
+app.use((req, res, next) => {
+  const t = Date.now();
+  res.on('finish', () => {
+    if (!req.path.startsWith('/api')) return;
+    if (jsonLogs) {
+      if (req.path === '/api/health/live') return;
+      console.log(JSON.stringify({
+        ts: new Date().toISOString(),
+        level: res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        duration_ms: Date.now() - t,
+        ip: req.ip,
+      }));
+    } else {
+      console.log(`${req.method} ${req.path} → ${res.statusCode} (${Date.now() - t}ms)`);
+    }
   });
-}
+  next();
+});
 
 /* -------------------------------- health -------------------------------- */
+
+app.get('/api/health/live', (_req, res) => {
+  res.json({ ok: true, status: 'live', uptime_s: Math.round(process.uptime()) });
+});
+
+app.get('/api/health/ready', (_req, res) => {
+  try {
+    get('SELECT 1 AS ok');
+    res.json({ ok: true, status: 'ready', db: 'up', uptime_s: Math.round(process.uptime()) });
+  } catch (err) {
+    res.status(503).json({ ok: false, status: 'not_ready', db: 'down', error: err.message });
+  }
+});
 
 app.get('/api/health', (req, res) => {
   res.json({
@@ -223,9 +247,12 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
 }
 
 const shutdown = (signal) => {
-  console.log(`\n[fitforge] ${signal} received, closing…`);
-  if (server) server.close(() => process.exit(0));
-  else process.exit(0);
+  console.log(jsonLogs
+    ? JSON.stringify({ ts: new Date().toISOString(), level: 'info', event: 'shutdown', signal })
+    : `\n[fitforge] ${signal} received, closing…`);
+  const closeDb = () => { try { db.close?.(); } catch { /* already closed */ } process.exit(0); };
+  if (server) server.close(closeDb);
+  else closeDb();
   setTimeout(() => process.exit(1), 5000).unref();
 };
 process.on('SIGINT', () => shutdown('SIGINT'));

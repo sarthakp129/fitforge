@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ########################  deps  #############################################
-# Only two runtime dependencies (express, cors) — SQLite is built into Node,
-# so there is no native compilation step and nothing to break on musl.
+# Production deps installed from package-lock.json — SQLite is built into Node.
 FROM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./

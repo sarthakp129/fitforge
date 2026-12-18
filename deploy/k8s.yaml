@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fitforge
+  labels:
+    app: fitforge
+spec:
+  replicas: 1 # Keep at 1 while using SQLite; scale freely after migrating db.js to Postgres.
+  selector:
+    matchLabels:
+      app: fitforge
+  template:
+    metadata:
+      labels:
+        app: fitforge
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: fitforge
+          image: ghcr.io/sarthakp129/fitforge:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: LOG_FORMAT
+              value: "json"
+            - name: DATA_DIR
+              value: "/app/data"
+            - name: TRUST_PROXY_HOPS
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: fitforge-secrets # JWT_SECRET, GROQ_API_KEY, GEMINI_API_KEY, GOOGLE_CLIENT_ID
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          livenessProbe:
+            httpGet:
+              path: /api/health/live
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health/ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+      volumes:
+        - name: data
+          emptyDir: {} # Swap for PersistentVolumeClaim (or remove once on Postgres).
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fitforge
+spec:
+  selector:
+    app: fitforge
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP
