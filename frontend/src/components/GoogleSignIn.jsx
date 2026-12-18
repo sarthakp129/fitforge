@@ -81,7 +81,7 @@ export default function GoogleSignIn({
               if (err?.type === 'popup_closed') {
                 toast('Sign-in popup closed.', 'info', 2000);
               } else {
-                toast('Could not open Google sign-in window. If blocked, check popups or test account.', 'warn');
+                toast(`Google sign-in popup error (${err?.type || 'unknown'}). Check popup blocker and Google Cloud authorized origins.`, 'warn', 6000);
               }
             },
           });
