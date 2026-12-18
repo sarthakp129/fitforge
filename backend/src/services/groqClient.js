@@ -340,11 +340,11 @@ export async function transcribe(audio, contentType = 'audio/webm', meta = {}) {
     }
   }
 
-  // Fallback: Gemini native audio inlineData.
+  // Fallback: Gemini REST transcription (gemini-3.5-transcribe first, then flash-lite).
   const cleanMime = String(contentType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
   const b64 = Buffer.from(audio).toString('base64');
   let lastErr = null;
-  for (const candidate of ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest']) {
+  for (const candidate of ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest']) {
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,

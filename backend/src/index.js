@@ -10,6 +10,8 @@ import { dbInfo, get } from './db.js';
 import { notFound, errorHandler, ApiError } from './middleware/errors.js';
 import { rateLimit } from './middleware/auth.js';
 import tokenBudget from './services/tokenBudget.js';
+import { attachLiveCoach, liveStats } from './services/liveCoach.js';
+import { semanticStats } from './services/embeddings.js';
 
 import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
@@ -63,7 +65,7 @@ app.use((req, res, next) => {
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
-    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.groq.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws://localhost:* ws://127.0.0.1:* wss://*.catalystappsail.in wss://*.catalystappsail.com https://api.groq.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
   });
   next();
 });
@@ -97,6 +99,8 @@ app.get('/api/health', (req, res) => {
       provider: config.groq.provider,
       fallback_provider: config.groq.fallbackProvider,
       tts_provider: config.groq.ttsProvider,
+      live_model: liveStats().live_model,
+      embed_model: semanticStats().embed_model,
       configured: Boolean(config.groq.apiKey),
       enabled: config.groq.enabled,
       planning_model: config.groq.planningModel,
@@ -209,6 +213,7 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
     if (secrets.length) console.log(`  ⚠ missing   ${secrets.join(', ')}`);
     console.log('');
   });
+  attachLiveCoach(server);
 }
 
 const shutdown = (signal) => {

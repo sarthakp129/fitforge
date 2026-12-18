@@ -14,6 +14,7 @@
 import config from '../config.js';
 import { complete, GroqError } from './groqClient.js';
 import { cacheKey, cacheGet, cacheSet, withInflight } from './aiCache.js';
+import { findSemanticMatch, storeSemanticEntry } from './embeddings.js';
 import {
   buildTrainingPlan, buildNutritionPlan, coachFallback,
   exerciseById, EQUIPMENT_FILTERS, EXERCISES,
@@ -598,10 +599,24 @@ export async function coachChat(userId, profile, message, { history = [], onProg
   const budget = tokenBudget.snapshot();
   const ctx = trainingContext(userId, profile);
   const normQ = String(message || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 600);
-  const chatKey = cacheKey('coach_q', { u: userId, d: today(), ctx: contextSignature(ctx), q: normQ });
+  const ctxSig = contextSignature(ctx);
+  const chatKey = cacheKey('coach_q', { u: userId, d: today(), ctx: ctxSig, q: normQ });
   const hit = cacheGet(chatKey, { ttlSeconds: 600 });
   if (hit?.payload?.text) {
     return { ...hit.payload, source: 'cache', cached: true, usage: { total_tokens: 0 }, budget };
+  }
+
+  const semScope = `${userId}:${today()}:${ctxSig}`;
+  const semHit = await findSemanticMatch(semScope, normQ, 0.90);
+  if (semHit?.payload?.text) {
+    return {
+      ...semHit.payload,
+      source: 'cache:semantic',
+      cached: true,
+      similarity: semHit.score,
+      usage: { total_tokens: 0 },
+      budget,
+    };
   }
 
   const messages = [
@@ -640,6 +655,7 @@ QUESTION ${String(message).slice(0, 600)}`,
       const text = (res.text || '').trim() || coachFallback(profile, message);
       if ((res.text || '').trim()) {
         cacheSet(chatKey, 'coach_q', { text, model: res.model }, { model: res.model, tokens: res.usage?.total_tokens || 0 });
+        storeSemanticEntry(semScope, normQ, { text, model: res.model }).catch(() => {});
       }
       return {
         text,

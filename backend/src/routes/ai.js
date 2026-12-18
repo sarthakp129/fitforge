@@ -7,6 +7,9 @@ import { aiStatus, listModels, GroqError } from '../services/groqClient.js';
 import { complete, transcribe, synthesize, hasCachedSpeech } from '../services/groqClient.js';
 import { generateTrainingPlan, generateNutritionPlan, coachChat, coachSuggestions, interpretVoiceCommand, weeklyInsight, persistPlan, exerciseCoachingGuide } from '../services/aiService.js';
 import { cacheStats, cachePurge } from '../services/aiCache.js';
+import { semanticExerciseSearch, semanticStats } from '../services/embeddings.js';
+import { liveStats } from '../services/liveCoach.js';
+import { EXERCISES } from '../services/planEngine.js';
 import tokenBudget from '../services/tokenBudget.js';
 import { ageFrom } from '../services/nutrition.js';
 
@@ -38,7 +41,15 @@ router.get('/status', auth, (req, res) => {
             COALESCE(SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END),0) AS errors
      FROM ai_usage WHERE day = ?`, today()
   );
-  res.json({ ...status, today: usage, cache: cacheStats() });
+  res.json({ ...status, today: usage, cache: cacheStats(), semantic: semanticStats(), live: liveStats() });
+});
+
+router.get('/exercises/semantic', auth, async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200);
+  if (!q) throw new ApiError(400, 'Query parameter q is required.');
+  const limit = Math.min(10, Math.max(1, Number(req.query.limit) || 5));
+  const results = await semanticExerciseSearch(q, EXERCISES, limit);
+  res.json({ query: q, model: 'gemini-embedding-001', results });
 });
 
 let modelCache = { at: 0, data: null, error: null };

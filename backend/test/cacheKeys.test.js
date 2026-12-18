@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { planCacheKey, contextSignature, parseFastVoiceCommand } from '../src/services/aiService.js';
 import { cacheKey, cacheGet, cacheSet, cachePurge, withInflight } from '../src/services/aiCache.js';
+import { normalize, cosine } from '../src/services/embeddings.js';
 
 let passed = 0;
 const failures = [];
@@ -85,6 +86,14 @@ test('fast voice command router handles zero-token nav and weight logs', () => {
   assert.equal(parseFastVoiceCommand('Start my workout')?.type, 'start_workout');
   assert.equal(parseFastVoiceCommand('log weight 74.5 kg')?.weight_kg, 74.5);
   assert.equal(parseFastVoiceCommand('I ate 2 masala dosas for lunch'), null);
+});
+
+test('embedding vector normalize and cosine similarity work cleanly', () => {
+  const a = normalize([3, 4]);
+  const b = normalize([6, 8]);
+  const c = normalize([-4, 3]);
+  assert.ok(Math.abs(cosine(a, b) - 1) < 1e-6);
+  assert.ok(Math.abs(cosine(a, c)) < 1e-6);
 });
 
 // Async coalescing check
