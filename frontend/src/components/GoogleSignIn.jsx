@@ -194,7 +194,7 @@ export default function GoogleSignIn({
           open={setupModalOpen}
           onClose={() => setSetupModalOpen(false)}
           title="Google Sign-In"
-          subtitle="Real Google OAuth requires a Google Client ID authorized for localhost."
+          subtitle="Real Google OAuth requires a Google Client ID authorized for this origin."
           footer={
             <div className="row gap-8" style={{ width: '100%', justifyContent: 'space-between' }}>
               <Button variant="ghost" onClick={() => setSetupModalOpen(false)}>
@@ -223,13 +223,12 @@ export default function GoogleSignIn({
                 <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" style={{ color: 'var(--ember)', textDecoration: 'underline' }}>Google Cloud Console → Credentials</a>.</li>
                 <li>Edit your <b>OAuth 2.0 Client ID</b> (Web application).</li>
                 <li>Under <b>Authorized JavaScript origins</b>, make sure you have:
-                  <div style={{ marginTop: 4, fontFamily: 'monospace', background: 'var(--surface-2)', padding: '6px 10px', borderRadius: 6 }}>
-                    http://localhost:5173<br />
-                    http://localhost:8081<br />
-                    http://localhost:8080
+                  <div style={{ marginTop: 4, fontFamily: 'monospace', background: 'var(--surface-2)', padding: '6px 10px', borderRadius: 6, overflowWrap: 'anywhere' }}>
+                    {typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8081'}<br />
+                    http://localhost:8081
                   </div>
                 </li>
-                <li>Set your Client ID in <code>backend/.env</code>:
+                <li>Set <code>GOOGLE_CLIENT_ID</code> in your server environment:
                   <div style={{ marginTop: 4, fontFamily: 'monospace', background: 'var(--surface-2)', padding: '6px 10px', borderRadius: 6 }}>
                     GOOGLE_CLIENT_ID={clientId || 'your-client-id.apps.googleusercontent.com'}
                   </div>

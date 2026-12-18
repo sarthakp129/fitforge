@@ -3,7 +3,7 @@ import useStore from '../store/useStore.js';
 import api, { downloadCsv } from '../lib/api.js';
 import { nf, compact, signed, fmtDate, todayISO, titleCase } from '../lib/format.js';
 import { Card, CardHead, Button, Chip, Icon, Field, Input, Empty, Reveal, Skeleton, Segmented } from './ui.jsx';
-import { LineChart, BarChart, Heatmap, MuscleBars, Sparkline } from './Charts.jsx';
+import { LineChart, BarChart, Heatmap, MuscleBars } from './Charts.jsx';
 
 export default function Progress() {
   const { handleError, toast, refreshProfile } = useStore();
@@ -142,7 +142,6 @@ export default function Progress() {
                 eyebrow="Bodyweight"
                 title="Trend, 180 days"
                 subtitle={metrics?.summary ? `${nf(metrics.summary.latest, 1)} kg latest · ${signed(metrics.summary.change, 1)} kg across the series · avg ${nf(metrics.summary.avg, 1)}` : 'No weigh-ins yet.'}
-                right={<Sparkline values={weightSeries.map((w) => w.value)} width={86} height={26} color="var(--teal)" />}
               />
               <LineChart data={weightSeries} color="var(--teal)" unit=" kg" yDigits={1} height={210} emptyLabel="Log two weigh-ins to see the trend line." />
               {bfSeries.length > 1 && (

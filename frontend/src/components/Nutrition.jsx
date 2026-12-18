@@ -1000,7 +1000,7 @@ export default function Nutrition() {
         ) : (
           <>
             <div className="row gap-8" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-              <Input placeholder="Search built-in, custom, or verified database foods…" value={q} onChange={(e) => setQ(e.target.value)} className="flex-1" style={{ minWidth: 180 }} aria-label="Search foods" />
+              <Input placeholder="Search foods…" value={q} onChange={(e) => setQ(e.target.value)} className="flex-1" style={{ minWidth: 180 }} aria-label="Search foods" />
             </div>
 
             <div className="row gap-6" style={{ flexWrap: 'wrap', marginBottom: 14 }}>
