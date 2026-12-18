@@ -231,6 +231,8 @@ export const api = {
     removePlan: (id) => request(`/api/ai/plans/${id}`, { method: 'DELETE' }),
     coach: (message, sessionId = 'default') => request('/api/ai/coach', { method: 'POST', body: { message, session_id: sessionId } }),
     command: (text, opts = {}) => request('/api/ai/command', { method: 'POST', body: { text, ...opts } }),
+    liveToken: () => request('/api/ai/live/token', { method: 'POST', body: {} }),
+    liveTool: (name, args) => request('/api/ai/live/tool', { method: 'POST', body: { name, args } }),
     chat: (sessionId = 'default') => request(`/api/ai/chat?session_id=${sessionId}`),
     clearChat: () => request('/api/ai/chat', { method: 'DELETE' }),
     suggestions: () => request('/api/ai/coach/suggest'),

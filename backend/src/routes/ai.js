@@ -8,7 +8,7 @@ import { complete, transcribe, synthesize, hasCachedSpeech } from '../services/g
 import { generateTrainingPlan, generateNutritionPlan, coachChat, coachSuggestions, interpretVoiceCommand, weeklyInsight, persistPlan, exerciseCoachingGuide } from '../services/aiService.js';
 import { cacheStats, cachePurge } from '../services/aiCache.js';
 import { semanticExerciseSearch, semanticStats } from '../services/embeddings.js';
-import { liveStats } from '../services/liveCoach.js';
+import { liveStats, mintLiveToken, executeTool } from '../services/liveCoach.js';
 import { EXERCISES } from '../services/planEngine.js';
 import tokenBudget from '../services/tokenBudget.js';
 import { ageFrom } from '../services/nutrition.js';
@@ -50,6 +50,23 @@ router.get('/exercises/semantic', auth, async (req, res) => {
   const limit = Math.min(10, Math.max(1, Number(req.query.limit) || 5));
   const results = await semanticExerciseSearch(q, EXERCISES, limit);
   res.json({ query: q, model: 'gemini-embedding-001', results });
+});
+
+router.post('/live/token', auth, aiCooldown(2), async (req, res) => {
+  try {
+    res.json(await mintLiveToken(req.user));
+  } catch (err) {
+    res.status(503).json({ error: 'live_token_failed', message: err.message });
+  }
+});
+
+router.post('/live/tool', auth, (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
+  if (!name) throw new ApiError(400, 'Tool name is required.');
+  let uiAction = null;
+  const result = executeTool(req.user.id, name, args, (msg) => { uiAction = msg; });
+  res.json({ result, uiAction });
 });
 
 let modelCache = { at: 0, data: null, error: null };

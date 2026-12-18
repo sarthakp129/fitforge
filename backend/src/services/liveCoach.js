@@ -208,6 +208,50 @@ function executeTool(userId, name, args, sendClient) {
   return { error: `Unknown tool: ${name}` };
 }
 
+export { TOOL_DECLS, executeTool, getAthleteSnapshot };
+
+export async function mintLiveToken(user) {
+  if (!config.groq.geminiApiKey) throw new Error('GEMINI_API_KEY is not configured.');
+  const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const newSessionExpireTime = new Date(Date.now() + 60 * 1000).toISOString();
+  const r = await fetch('https://generativelanguage.googleapis.com/v1alpha/auth_tokens', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': config.groq.geminiApiKey },
+    body: JSON.stringify({ uses: 1, expireTime, newSessionExpireTime }),
+    signal: AbortSignal.timeout(8000),
+  });
+  const data = await r.json().catch(() => null);
+  if (!r.ok || !data?.name) {
+    throw new Error(data?.error?.message || `Ephemeral token failed (${r.status})`);
+  }
+  const snap = getAthleteSnapshot(user.id);
+  stats.totalSessions += 1;
+  return {
+    token: data.name,
+    model: LIVE_MODEL,
+    wsUrl: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(data.name)}`,
+    setup: {
+      model: LIVE_MODEL,
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } } },
+      },
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      systemInstruction: {
+        parts: [{
+          text: `You are FitForge Live Coach speaking directly with ${user.name || 'the athlete'}.
+Keep every spoken answer punchy, friendly, and under 35 words. Use their real numbers.
+Call the provided tools whenever they ask to log food, log weight, open a page, start a workout, or check today's totals.
+No medical diagnosis; refer out for sharp pain or injury.
+ATHLETE SNAPSHOT: ${JSON.stringify(snap)}`,
+        }],
+      },
+      tools: TOOL_DECLS,
+    },
+  };
+}
+
 export function attachLiveCoach(httpServer) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 

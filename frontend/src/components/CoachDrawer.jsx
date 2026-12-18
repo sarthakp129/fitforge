@@ -105,12 +105,14 @@ export default function CoachDrawer() {
               <span className="brand-mark" style={{ width: 28, height: 28, background: 'var(--ember-soft)' }}>
                 <Icon name="spark" size={14} style={{ color: 'var(--ember)' }} />
               </span>
-              <div className="flex-1">
+              <div className="flex-1" style={{ minWidth: 0 }}>
                 <div className="row gap-6" style={{ alignItems: 'center' }}>
                   <span className="strong small">Coach</span>
-                  <span className="kbd" style={{ fontSize: '0.68rem', padding: '1px 5px' }}>⌘J</span>
+                  <span className="kbd hide-sm" style={{ fontSize: '0.68rem', padding: '1px 5px' }}>⌘J</span>
                 </div>
-                <div className="tiny muted">Answers use your numbers.</div>
+                <div className="tiny muted" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {liveMode ? 'Real-time voice.' : 'Uses your numbers.'}
+                </div>
               </div>
               <Button
                 variant={liveMode ? 'ember' : 'soft'}

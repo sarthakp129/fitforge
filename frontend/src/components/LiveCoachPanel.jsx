@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useStore from '../store/useStore.js';
+import api from '../lib/api.js';
 import { Button, Chip, Icon, Input, Spinner } from './ui.jsx';
 
 function floatToPcm16Base64(input, inRate, outRate = 16000) {
@@ -29,7 +30,13 @@ function base64Pcm16ToFloat32(b64) {
   return out;
 }
 
-/** Real-time Gemini Live native-audio voice coach via authenticated WS proxy (/api/ai/live). */
+/**
+ * Real-time Gemini Live native-audio voice coach.
+ * Uses a single-use server-minted ephemeral token (POST /api/ai/live/token) to
+ * connect directly to Gemini Live WS — works on Catalyst HTTPS, mobile, and
+ * localhost without ever exposing GEMINI_API_KEY to the browser. Tool calls
+ * execute server-side via authenticated POST /api/ai/live/tool.
+ */
 export default function LiveCoachPanel() {
   const navigate = useNavigate();
   const { toast } = useStore();
@@ -74,7 +81,6 @@ export default function LiveCoachPanel() {
     stopMic();
     stopAudioQueue();
     if (wsRef.current) {
-      try { wsRef.current.send(JSON.stringify({ type: 'end' })); } catch { /* ignore */ }
       try { wsRef.current.close(); } catch { /* ignore */ }
       wsRef.current = null;
     }
@@ -123,6 +129,15 @@ export default function LiveCoachPanel() {
     });
   };
 
+  const runUiAction = (uiAction) => {
+    if (!uiAction) return;
+    if (uiAction.action === 'navigate' && uiAction.path) navigate(uiAction.path);
+    else if (uiAction.action === 'start_workout') navigate('/training', { state: { autoStart: true } });
+    else if (uiAction.action === 'refresh') {
+      window.dispatchEvent(new CustomEvent('fitforge:data-changed', { detail: { kind: uiAction.kind } }));
+    }
+  };
+
   const startMic = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       toast('Microphone unavailable here — type below to hear Live AI voice.', 'warn');
@@ -137,7 +152,9 @@ export default function LiveCoachPanel() {
       proc.onaudioprocess = (ev) => {
         if (wsRef.current?.readyState !== 1) return;
         const b64 = floatToPcm16Base64(ev.inputBuffer.getChannelData(0), ctx.sampleRate, 16000);
-        wsRef.current.send(JSON.stringify({ type: 'audio', data: b64 }));
+        wsRef.current.send(JSON.stringify({
+          realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: b64 }] },
+        }));
       };
       src.connect(proc);
       proc.connect(ctx.destination);
@@ -150,50 +167,73 @@ export default function LiveCoachPanel() {
     }
   };
 
-  const connect = () => {
+  const connect = async () => {
     disconnect();
     setErrMsg('');
     setStatus('connecting');
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/ai/live`);
-    wsRef.current = ws;
+    try {
+      const cfg = await api.ai.liveToken();
+      const ws = new WebSocket(cfg.wsUrl);
+      wsRef.current = ws;
 
-    ws.onmessage = (ev) => {
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg.type === 'ready') {
-        setStatus('live');
-        setLines([{ role: 'system', text: `Connected to ${msg.model}. Speak naturally or type below.` }]);
-        startMic();
-      } else if (msg.type === 'audio' && msg.data) {
-        queuePcm(msg.data, msg.mimeType);
-      } else if (msg.type === 'interrupted') {
-        stopAudioQueue();
-      } else if (msg.type === 'transcript' && msg.text) {
-        appendLine(msg.role, msg.text, true);
-      } else if (msg.type === 'tool') {
-        appendLine('tool', `Ran ${msg.name}${msg.result?.error ? ` (${msg.result.error})` : ' ✓'}`);
-      } else if (msg.type === 'ui_action') {
-        if (msg.action === 'navigate' && msg.path) navigate(msg.path);
-        else if (msg.action === 'start_workout') navigate('/training', { state: { autoStart: true } });
-        else if (msg.action === 'refresh') {
-          window.dispatchEvent(new CustomEvent('fitforge:data-changed', { detail: { kind: msg.kind } }));
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ setup: cfg.setup }));
+      };
+      ws.onmessage = async (ev) => {
+        let msg;
+        try {
+          const raw = typeof ev.data === 'string' ? ev.data : await ev.data.text();
+          msg = JSON.parse(raw);
+        } catch { return; }
+
+        if (msg.setupComplete) {
+          setStatus('live');
+          setLines([{ role: 'system', text: `Connected to ${String(cfg.model || '').replace('models/', '')}. Speak naturally or type below.` }]);
+          startMic();
+          return;
         }
-      } else if (msg.type === 'error') {
-        setErrMsg(msg.message || 'Live voice error.');
+        if (msg.toolCall?.functionCalls?.length) {
+          const responses = [];
+          for (const fc of msg.toolCall.functionCalls) {
+            try {
+              const out = await api.ai.liveTool(fc.name, fc.args || {});
+              runUiAction(out?.uiAction);
+              appendLine('tool', `Ran ${fc.name}${out?.result?.error ? ` (${out.result.error})` : ' ✓'}`);
+              responses.push({ id: fc.id, name: fc.name, response: { result: out?.result || { ok: true } } });
+            } catch (err) {
+              responses.push({ id: fc.id, name: fc.name, response: { result: { error: err.message } } });
+            }
+          }
+          if (ws.readyState === 1) ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
+          return;
+        }
+        const sc = msg.serverContent;
+        if (!sc) return;
+        if (sc.interrupted) stopAudioQueue();
+        if (sc.inputTranscription?.text) appendLine('user', sc.inputTranscription.text, true);
+        if (sc.outputTranscription?.text) appendLine('assistant', sc.outputTranscription.text, true);
+        for (const p of sc.modelTurn?.parts || []) {
+          if (p.inlineData?.data) queuePcm(p.inlineData.data, p.inlineData.mimeType || 'audio/pcm;rate=24000');
+        }
+      };
+      ws.onerror = () => {
+        setErrMsg('Could not connect to Gemini Live. Use regular Chat voice here.');
         setStatus('error');
         stopMic();
-      }
-    };
-    ws.onerror = () => {
-      setErrMsg('Could not open Live WebSocket. Use regular Coach text/voice here.');
+      };
+      ws.onclose = (e) => {
+        stopMic();
+        if (e.code && e.code !== 1000) {
+          setErrMsg(e.reason || `Live voice closed (${e.code}).`);
+          setStatus('error');
+        } else {
+          setStatus((s) => (s === 'error' ? s : 'idle'));
+        }
+      };
+    } catch (err) {
+      setErrMsg(err?.message || 'Could not start Live voice session.');
       setStatus('error');
-      stopMic();
-    };
-    ws.onclose = () => {
-      stopMic();
-      setStatus((s) => (s === 'error' ? s : 'idle'));
-    };
+    }
   };
 
   const sendText = (e) => {
@@ -202,7 +242,9 @@ export default function LiveCoachPanel() {
     if (!clean || wsRef.current?.readyState !== 1) return;
     setTyped('');
     appendLine('user', clean);
-    wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
+    wsRef.current.send(JSON.stringify({
+      clientContent: { turns: [{ role: 'user', parts: [{ text: clean }] }], turnComplete: true },
+    }));
   };
 
   return (
